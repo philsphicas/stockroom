@@ -27,7 +27,7 @@ export const command = z.object({
     z.object({ type: z.literal('buy'), lines: z.array(line).min(1).max(200) }),
     z.object({ type: z.literal('allocate'), rows: z.array(allocation).min(1).max(200) }),
     z.object({ type: z.literal('undo'), event: id }),
-    z.object({ type: z.literal('demo') }),
+    z.object({ type: z.literal('demo'), withRequests: z.boolean().optional() }),
   ]),
 })
 export type Command = z.infer<typeof command>
@@ -101,6 +101,10 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
           aliases: '', url: '', upc: '', costco: '', outer: false, check: false, version: id, updated: now,
           counted: stock === null ? null : id, verified: stock === null ? null : now,
           options: [{ store: 'Club Market', size }, { store: 'Corner Grocer', size: 1 }] })
+        if (a.withRequests && sampleRequests.has(name)) {
+          const key = derivedId(id, examples.length + n)
+          s.requests.push({ id: key, item: derivedId(id, n), amount: usual, note: '', version: key })
+        }
       }
       return s
     case 'save': {
@@ -212,6 +216,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
 function derivedId(event: string, n: number) {
   return event.slice(0, -4) + n.toString(16).padStart(4, '0')
 }
+const sampleRequests = new Set(['Olive oil', 'Coffee', 'Pasta', 'Honey', 'Batteries', 'Rice', 'Sponges', 'Peanuts', 'Bar soap'])
 const examples = [
   ['Paper towels', 'rolls', 4, 12, 3, 12, 2],
   ['Chickpeas', 'cans', 2, 8, 2, 10, 1],
@@ -219,4 +224,28 @@ const examples = [
   ['Coffee', 'bags', 5, 2, 1, 4, 1],
   ['Dish soap', 'bottles', null, 3, 1, 3, 1],
   ['Pasta', 'boxes', 6, 6, 2, 8, 2],
+  ['Honey', 'jars', 3, 2, 1, 4, 1],
+  ['Batteries', 'cells', 14, 16, 4, 20, 4],
+  ['Rice', 'bags', 4, 2, 1, 5, 1],
+  ['Green tea', 'boxes', 0, 3, 1, 3, 1],
+  ['Sponges', 'pieces', 7, 6, 2, 8, 2],
+  ['Peanuts', 'bags', 2, 3, 1, 4, 1],
+  ['Bar soap', 'bars', null, 8, 2, 8, 2],
+  ['Toilet paper', 'rolls', 18, 24, 6, 24, 3],
+  ['Chocolate', 'bars', 3, 6, 2, 6, 1],
+  ['Canned tomatoes', 'cans', 1, 6, 2, 8, 2],
+  ['Toothbrushes', 'pieces', 5, 4, 1, 4, 1],
+  ['Crackers', 'boxes', 4, 3, 1, 5, 1],
+  ['Sparkling water', 'cans', 9, 8, 4, 16, 4],
+  ['Popcorn', 'bags', 2, 6, 2, 8, 1],
+  ['Light bulbs', 'bulbs', 0, 4, 1, 4, 1],
+  ['Salt', 'boxes', 2, 2, 0, 2, 1],
+  ['Laundry baskets', 'pieces', 1, 1, 0, 1, 1],
+  ['Cookies', 'boxes', 3, 2, 1, 4, 1],
+  ['Candles', 'pieces', 5, 4, 1, 6, 2],
+  ['Oat milk', 'cartons', 1, 6, 2, 6, 1],
+  ['Cleaning gloves', 'pairs', null, 3, 1, 3, 1],
+  ['Noodles', 'packs', 5, 8, 2, 8, 2],
+  ['Adhesive bandages', 'boxes', 1, 2, 1, 3, 1],
+  ['Potatoes', 'bags', 2, 1, 0, 2, 1],
 ] as const

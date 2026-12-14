@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { allowed, apply, command, Conflict, type Device, type State } from './src/model'
 
-interface Env { DB: D1Database; PHOTOS: R2Bucket; LOCAL_DEMO?: string }
+interface Env { DB: D1Database; PHOTOS: R2Bucket; LOCAL_DEMO?: string; LAYOUT_TRIAL?: string }
 const json = (body: unknown, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
 const problem = (error: string, status = 400) => json({ error }, status)
@@ -22,6 +22,9 @@ async function route(req: Request, env: Env) {
   const post = req.method === 'POST'
   if (post && req.headers.get('Origin') !== url.origin) return problem('Same-origin requests only.', 403)
   const local = env.LOCAL_DEMO === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname)
+  // Cookies are shared across ports, unlike IndexedDB and service workers.
+  const trial = local && env.LAYOUT_TRIAL === 'true'
+  const cookieName = trial ? 'stockroom_trial' : 'stockroom'
   if (post && path === 'join') {
     const { code } = z.object({ code: z.string().max(100) }).parse(await req.json())
     const token = crypto.randomUUID()
@@ -32,16 +35,28 @@ async function route(req: Request, env: Env) {
       : await db.prepare('UPDATE devices SET secret=?, expires=NULL WHERE secret=? AND expires>?')
           .bind(secret, await digest(code), Date.now()).run()
     if (!result.meta.changes) return problem('Use a new invitation from an enrolled member.', 403)
-    return json({}, 200, { 'Set-Cookie': `stockroom=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}` })
+    return json({}, 200, { 'Set-Cookie': `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}` })
   }
-  const cookie = req.headers.get('Cookie')?.match(/(?:^|;\s*)stockroom=([^;]+)/)?.[1]
+  const cookie = req.headers.get('Cookie')?.split(/;\s*/).find(c => c.startsWith(cookieName + '='))?.slice(cookieName.length + 1)
   const device = cookie && await db.prepare('SELECT id,name,role FROM devices WHERE secret=? AND expires IS NULL')
     .bind(await digest(cookie)).first<Device>()
   if (!device) {
     const bootstrap = local && !await db.prepare('SELECT id FROM devices LIMIT 1').first()
     return json({ error: 'Enrollment required.', bootstrap }, 401)
   }
-  if (!post && path === 'state') return json({ ...await read(db), device })
+  if (!post && path === 'state') {
+    const snapshot = await read(db)
+    if (trial && snapshot.revision === 0) {
+      const id = crypto.randomUUID()
+      const now = Date.now()
+      const action = { type: 'demo', withRequests: true } as const
+      const state = apply(snapshot.state, { id, action }, device, now)
+      await db.prepare(`INSERT INTO events SELECT ?,?,?,?,1,? WHERE (SELECT revision FROM household WHERE id=1)=0`)
+        .bind(id, device.id, now, JSON.stringify(action), JSON.stringify(state)).run()
+      return json({ ...await read(db), device })
+    }
+    return json({ ...snapshot, device })
+  }
   if (!post && /^photos\/[a-f0-9-]{36}$/.test(path)) {
     const photo = await env.PHOTOS.get(path)
     if (!photo) return problem('Missing photo.', 404)

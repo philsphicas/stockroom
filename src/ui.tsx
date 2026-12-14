@@ -8,8 +8,9 @@ export const date = (time: number | null) => time ? new Date(time).toLocaleStrin
 export const matches = (i: Item, query: string) =>
   [i.name, i.aliases, i.upc, i.costco].join(' ').toLowerCase().includes(query.trim().toLowerCase())
 export function units(i: Item, amount: number) {
-  const singular: Record<string, string> = { rolls: 'roll', cans: 'can', bottles: 'bottle', bags: 'bag', boxes: 'box', pieces: 'piece' }
-  return `${amount} ${amount === 1 ? singular[i.unit] ?? i.unit : i.unit}`
+  const singular = /^(rolls|cans|bottles|bags|pieces|jars|cells|bars|bulbs|cartons|pairs|packs)$/.test(i.unit)
+    ? i.unit.slice(0, -1) : i.unit === 'boxes' ? 'box' : i.unit
+  return `${amount} ${amount === 1 ? singular : i.unit}`
 }
 export const stock = (i: Item) => i.stock === null ? 'Count unknown' : `${units(i, i.stock)} in stock`
 export const value = (data: FormData, name: string) => String(data.get(name) ?? '').trim()
@@ -46,8 +47,18 @@ const colors: Record<string, [string, string]> = {
   'Olive oil': ['#e3e8cb', '#52612b'], Coffee: ['#ecd7ca', '#773920'],
   'Dish soap': ['#d1e9df', '#167b70'], Pasta: ['#f8debd', '#c85e22'],
 }
+const illustrations = new Map(Object.entries({
+  Honey: '🍯', Batteries: '🔋', Rice: '🍚', 'Green tea': '🍵', Sponges: '🧽', Peanuts: '🥜',
+  'Bar soap': '🧼', 'Toilet paper': '🧻', Chocolate: '🍫', 'Canned tomatoes': '🥫',
+  Toothbrushes: '🪥', Crackers: '🥨', 'Sparkling water': '🥤', Popcorn: '🍿',
+  'Light bulbs': '💡', Salt: '🧂', 'Laundry baskets': '🧺', Cookies: '🍪', Candles: '🕯️',
+  'Oat milk': '🥛', 'Cleaning gloves': '🧤', Noodles: '🍜', 'Adhesive bandages': '🩹', Potatoes: '🥔',
+}))
 export function Picture({ i }: { i: Item }) {
   if (i.photo) return <img className="picture" src={'/api/photos/' + i.photo} alt="" />
+  const illustration = illustrations.get(i.name)
+  if (illustration) return <span className="picture sample" aria-hidden="true"
+    style={{ background: `hsl(${illustration.codePointAt(0)! * 47 % 360} 48% 89%)` }}>{illustration}</span>
   const palette = colors[i.name]
   if (!palette) return <span className="picture"><Box size={58} strokeWidth={1.2} /></span>
   const [bg, ink] = palette

@@ -11,7 +11,9 @@ npm ci
 npm run dev
 ```
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in the browser you want to use first. Choose **Start local household**, then **Load sample items** for six fictional products, or **Add item** to start empty. The first browser becomes the local owner. Use the same hostname each time; `localhost` and `127.0.0.1` have separate browser storage.
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in the browser you want to use first. Choose **Start local household**, then **Load sample items** for 30 fictional products and nine requests, or **Add item** to start empty. The first browser becomes the local owner. Use the same hostname each time; `localhost` and `127.0.0.1` have separate browser storage.
+
+For a separate populated layout trial, run `npm run trial` and open [http://127.0.0.1:8788](http://127.0.0.1:8788). Choose **Start local household** once. The trial uses a separate build, enrollment cookie and local storage under `.wrangler/trial`. It loads the sample only in a new database.
 
 The command builds the React app, applies local D1 migrations and runs the Worker, assets and private R2 bucket with Wrangler on loopback. No cloud account, remote resources or deployment are needed. Data persists in the ignored `.wrangler/` directory. Restart the command after frontend changes. Close other Stockroom tabs and reopen to activate a new offline build.
 
@@ -24,8 +26,8 @@ The loopback preview cannot be opened from another physical device. A real phone
 ## Try a trip
 
 1. Tap **Paper towels** to request two rolls. Tap again to edit, add a note or cancel. **Undo** reverses your browser's latest available change, provided later work hasn't superseded it. Press `/` to search by name, alias or code.
-2. Open [Bring home](http://127.0.0.1:8787/#bring). Take both rolls or change the quantity. Taking one leaves one requested. **Not found** can record a confirmed zero or flag an uncertain count for checking without changing the physical count.
-3. Open [Shopping](http://127.0.0.1:8787/#shopping). The sample starts with four rolls, two requested, a reorder point of three and a target of twelve. Both before and after retrieval the projected reserve is two, so the preferred store suggests one twelve-pack.
+2. In **Requests** beside the grid, take both rolls or choose **Quantity** to take just one and leave the other requested. On a phone, tap the request count in the header to open the list. **Not found** can record a confirmed zero or flag an uncertain count for checking without changing the physical count. Scroll down the request list for verification and unrequested retrievals.
+3. Open **Shopping** from the header. Close it to return to the same place in the grid. With four rolls, two requested, a reorder point of three and a target of twelve, the projected reserve is two both before and after retrieval, so the preferred store suggests one twelve-pack.
 4. Add it to the cart. Only **Confirm checkout** records a purchase. The reserve becomes fourteen, but only two rolls are on the shelf. **Put all away** raises stock to fourteen. Alternatively, split a purchase between requests, other home use and the shelf. Only the shelf portion increases stock.
 
 Projected reserve is physical units minus requests plus unallocated purchases. At or below the reorder point, suggestions round up to whole packs to reach the target. Alternate stores share the same stock. Partial top-ups above the reorder point are optional for the current shopping session. The cart is local to the browser; confirmed purchases are shared. Unknown or uncertain counts require verification rather than an automatic order. Count unknown stock before shelving new purchases, excluding the unshelved units.
