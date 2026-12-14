@@ -10,7 +10,7 @@
 body, dialog { overflow-wrap: anywhere }
 button, input, select { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: white; padding: 9px 14px }
 button, a, summary { cursor: pointer; touch-action: manipulation; font-weight: 600 }
-button, a, h2, .brand, .actions, .toolbar, .row, .search, header .wrap, .status, .line, .product span {
+button, a, h2, .brand, .actions, .toolbar, .row, .search, header .wrap, .status, .line, .tile-action {
   display: flex; align-items: center; gap: 9px;
 }
 button { justify-content: center; font-size: .91rem }
@@ -36,7 +36,10 @@ small { display: block }
 header .status { color: #e7f5ef; margin-left: auto }
 .status button { font-size: inherit; border: none; padding: 0 6px; background: transparent; text-align: left; min-width: 40px }
 .status .warning { background: #fff0cc; color: #724913 }
-.sync-detail { display: block; font-size: .72rem; font-weight: 450 }
+.sync-detail { display: block; font-size: .72rem; font-weight: 450; font-variant-numeric: tabular-nums }
+.status button:disabled { visibility: hidden }
+.feedback { position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 14px; width: max-content; max-width: 94vw; padding: 8px 10px 8px 16px; border-radius: 14px; background: #123f38; color: white; box-shadow: 0 4px 18px #08252140; font-size: .92rem }
+.feedback button { color: var(--green); flex-shrink: 0 }
 h1,h2,h3,p { margin: 0 }
 h1 { font-size: clamp(1.8rem, 3vw, 2.45rem); letter-spacing: -.04em; margin-right: auto }
 h2 { font-size: 1.26rem; letter-spacing: -.4px }
@@ -48,11 +51,19 @@ header .search { max-width: 420px }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(335px, 30%); gap: 24px; align-items: start; margin-top: 20px }
 .panel, .tile, .line, .notice, .welcome { background: #fff; border-radius: 17px; border: 1px solid var(--line); padding: 20px }
 aside.panel { position: sticky; top: 76px; max-height: calc(100dvh - 90px); overflow: auto; overscroll-behavior: contain; padding: 0 16px 12px; scroll-padding-top: 64px }
-aside > h2, .sheet-title { position: sticky; z-index: 1; top: 0; background: white; padding: 14px 0; border-bottom: 1px solid var(--line) }
+.request-title, .sheet-title { position: sticky; z-index: 1; top: 0; background: white; padding: 6px 0; border-bottom: 1px solid var(--line) }
+aside.panel { overflow-anchor: none; scrollbar-gutter: stable }
+.request-title { gap: 4px }
+.request-title h2 { font-size: 1.07rem; gap: 5px }
+.request-controls { display: flex; align-items: center }
+.request-controls button, button.clear { background: transparent; border: 0; font-size: .83rem; padding: 6px; color: var(--green) }
+.request-controls .icon { padding: 8px }
+.display .request-controls button, .display button.clear { font-size: .94rem }
+.effect { font-size: .8rem }
 aside > section, .request-list > section { margin-top: 0 }
 .panel h3, .request-list h3 { margin: 20px 0 10px }
 .panel .actions, .request-list .actions { width: 100%; justify-content: space-between; gap: 3px }
-.actions button { padding: 7px; font-size: .85rem }
+.actions button { padding: 6px; font-size: .81rem }
 .actions .primary { order: 1 }
 .empty { color: var(--muted); padding: 18px 0; border-top: 1px solid var(--line) }
 .badge { font-size: .84rem; background: #e4eee7; color: #164c41; border-radius: 50%; min-width: 25px; text-align: center; padding: 3px }
@@ -67,9 +78,13 @@ aside > section, .request-list > section { margin-top: 0 }
 .product:focus-visible { outline-offset: -4px }
 .picture { width: 100%; height: 150px; object-fit: cover; background: #e9ebe6; display: grid; place-items: center; color: var(--muted) }
 .picture.sample { font-size: 84px; line-height: 1 }
-.product strong, .product small, .product span:not(.picture) { margin: 0 15px }
+.product strong, .product small, .tile-action { margin: 0 15px }
 .product strong { font-size: 1.15rem; margin-top: 10px; letter-spacing: -.3px }
-.product span:not(.picture) { color: var(--green); padding-top: 10px; margin-top: auto }
+.tile-action { color: var(--green); padding-top: 10px; margin-top: auto }
+.tile-action svg { flex-shrink: 0 }
+.tile-label { display: grid }
+.tile-label::before, .tile-label > span { grid-area: 1 / 1; align-self: center }
+.tile-label::before { content: attr(data-reserve); visibility: hidden }
 .selected .product { background: #edf6ee }
 .tile .row { border-top: 1px solid var(--line); padding: 0 7px }
 .tile .row button { background: transparent; border: none; color: var(--muted); font-weight: 500; padding: 7px }
@@ -136,8 +151,8 @@ details label { margin: 12px 0 }
   .product .picture { height: 112px }
   .product .sample { font-size: 65px }
   .product strong { font-size: 1rem }
-  .product strong, .product small, .product span:not(.picture) { margin-left: 10px; margin-right: 10px }
-  .product span:not(.picture), .tile .row button { font-size: .83rem; gap: 4px }
+  .product strong, .product small, .tile-action { margin-left: 10px; margin-right: 10px }
+  .tile-action, .tile .row button { font-size: .83rem; gap: 4px }
   .line { gap: 10px; padding: 13px }
   .line .picture { width: 52px; height: 52px; align-self: start }
   .line .actions { width: 100% }

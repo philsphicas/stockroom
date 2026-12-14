@@ -21,6 +21,7 @@ export const command = z.object({
     z.object({ type: z.literal('count'), item: id, previous: id, amount: count.nullable() }),
     z.object({ type: z.literal('request'), item: id.nullable(), amount: qty, note }),
     z.object({ type: z.literal('edit'), request: id, previous: id, amount: count, note }),
+    z.object({ type: z.literal('clear'), requests: z.array(z.object({ id, version: id })).min(1) }),
     z.object({ type: z.literal('take'), item: id, request: id.nullable(), counted: id.nullable(), amount: qty }),
     z.object({ type: z.literal('extra'), name: text }),
     z.object({ type: z.literal('remove'), extra: id }),
@@ -78,7 +79,7 @@ function diff(before: Lists, after: Lists) {
   return changes
 }
 export function allowed(role: Device['role'], a: Action) {
-  return role === 'member' || ['request', 'edit', 'undo'].includes(a.type)
+  return role === 'member' || ['request', 'edit', 'clear', 'undo'].includes(a.type)
 }
 export function apply(base: State, cmd: Command, device: Device, now: number): State {
   const { action: a, id } = cmd
@@ -140,6 +141,13 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         requireThat(r.item || a.note, 'Enter an errand.')
         Object.assign(r, { amount: a.amount, note: a.note, version: id })
       }
+      break
+    }
+    case 'clear': {
+      const confirmed = new Map(a.requests.map(r => [r.id, r.version]))
+      requireThat(confirmed.size === s.requests.length && s.requests.every(r => confirmed.get(r.id) === r.version),
+        'Requests changed. Nothing was cleared. Review the list and try again.')
+      s.requests = []
       break
     }
     case 'take': {

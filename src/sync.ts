@@ -57,6 +57,12 @@ async function warm(state: State, online: boolean) {
 export function useSync() {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [queue, setQueue] = useState<Awaited<ReturnType<typeof entries>>>([])
+  const [recent, setRecent] = useState<Command>()
+  useEffect(() => {
+    if (!recent) return
+    const timer = setTimeout(() => setRecent(undefined), 9000)
+    return () => clearTimeout(timer)
+  }, [recent])
   const [join, setJoin] = useState<boolean>()
   const [error, setError] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
@@ -142,6 +148,7 @@ export function useSync() {
     apply(snapshot.state, cmd, snapshot.device, time)
     await (await db).add('queue', { cmd, device: snapshot.device.id, time })
     await renderLocal()
+    setRecent(cmd)
     void sync()
   }
   async function discard(key: number) {
@@ -149,5 +156,5 @@ export function useSync() {
     await renderLocal()
     void sync()
   }
-  return { snapshot, send, queue, online, ready, join, sync, error, setError, discard }
+  return { snapshot, send, queue, recent, online, ready, join, sync, error, setError, discard }
 }

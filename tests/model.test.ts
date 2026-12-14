@@ -77,3 +77,25 @@ test('display may reverse its own requests only; recount prevents stale undo', (
   const counted = run(taken, { type: 'count', item: i.id, previous: taken.items[0].version, amount: 9 })
   assert.throws(() => run(counted, undo), /supersedes/)
 })
+test('clearing a confirmed list only cancels requests and can be undone on the display', () => {
+  const { s } = setup()
+  const list = run(s, { type: 'request', item: s.items[1].id, note: 'For dinner', amount: 1 })
+  const cleared = run(list, { type: 'clear', requests: list.requests }, display)
+  assert.deepEqual(cleared.requests, [])
+  assert.deepEqual(cleared.items, list.items)
+  const restored = run(cleared, { type: 'undo', event: cleared.undo.at(-1)!.event }, display)
+  assert.deepEqual(restored.requests, list.requests)
+})
+test('clear rejects a stale confirmation after a new request, edit or partial pickup', () => {
+  const { s, take } = setup()
+  const clear = { type: 'clear', requests: s.requests } as const
+  const changes: Action[] = [
+    { type: 'request', item: s.items[1].id, amount: 1, note: '' },
+    { type: 'edit', request: take.request, previous: take.request, amount: 3, note: '' },
+    { ...take, amount: 1 },
+  ]
+  for (const change of changes) {
+    const updated = run(s, change)
+    assert.throws(() => run(updated, clear), /Nothing was cleared/)
+  }
+})
