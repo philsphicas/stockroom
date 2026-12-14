@@ -19,7 +19,7 @@ The command builds the React app, applies local D1 migrations and runs the Worke
 
 ### Add another browser
 
-Open **Household access** (gear), name a browser, choose its permissions and create a single-use code. In a second browser or profile, open the same URL and enter the code within 15 minutes. Each enrolled browser has its own revocable cookie. **Member** allows full management. **Display** provides larger inventory tiles and request controls; the Worker rejects stock, shopping and administrative changes from displays. Revoke individual browsers in Household access. Keep at least one member enrolled; clearing all member cookies loses browser access to that local household.
+Open **Household access** (gear beside Add item), name a browser, choose its permissions and create a single-use code. On iPhone, scan the QR with Camera, tap the link and choose **Join household** within 15 minutes. Alternatively, open the same site and enter the code manually. The browser generates the QR locally. Treat it like the invitation code and keep it private. Each enrolled browser has its own revocable cookie. **Member** allows full management. **Display** provides larger inventory tiles and request controls; the Worker rejects stock, shopping and administrative changes from displays. Revoke individual browsers in Household access. Keep at least one member enrolled; clearing all member cookies loses browser access to that local household.
 
 The loopback preview cannot be opened from another physical device. A real phone or pinned display needs a shared HTTPS origin. This repository has a local-only database placeholder, no production bootstrap and no deployment configuration for a real household. Do not expose the local preview or enable `LOCAL_DEMO` on a public service.
 
@@ -37,6 +37,8 @@ Projected reserve is physical units minus requests plus unallocated purchases. A
 Use **Add item** to enter a Costco URL or item number, choose a photo, or read a barcode from a picture. The app checks for matches in the household, not an external catalog. Confirm the code and package size yourself. UPC/EAN and Costco numbers are independent strings. You can save a photo alone and finish the details later.
 
 Define units from smallest to largest, entering how many of the previous unit each contains. Choose which units to request and buy. **Initial inventory** (**Count** on phones) shows only uncounted items. With six rolls per pack and five packs per case, enter one full case, two additional packs and three loose rolls for 45 rolls. **Count zero** records an empty shelf; **Skip** leaves the count unknown.
+
+Leave **Reorder at** and **Target** blank to disable automatic suggestions. Those items appear in Shopping when requested or searched for. To hide an item without losing its photo or count, open its pencil and choose **Archive item**. Resolve requests and put away purchases first. Use **Archived** at the end of the shelf filters to restore it, even after Undo expires.
 
 ## Offline use and recovery
 

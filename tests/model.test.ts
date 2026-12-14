@@ -15,6 +15,31 @@ function setup() {
   const take = { type: 'take', item: i.id, counted: i.counted, request: s.requests[0].id, amount: 2 } as const
   return { base, s, i, request, take }
 }
+test('archive preserves counts, protects open work and rejects stale offline actions', () => {
+  const { base, s, i, request, take } = setup()
+  const archive = { type: 'archive', item: i.id, previous: i.version, archived: true } as const
+  const purchase: Action = { type: 'buy', lines: [{ item: i.id, extra: null, store: 'Club Market', packs: 1, size: 12 }] }
+  assert.throws(() => run(s, archive), /Resolve open/)
+  assert.throws(() => run(run(base, purchase), archive), /put away/)
+  assert.throws(() => run(base, archive, display), /display/)
+  const hidden = run(base, archive)
+  assert.throws(() => run(hidden, request, display), /Restore/)
+  assert.throws(() => run(hidden, purchase), /Restore/)
+  assert.throws(() => run(hidden, take), /Restore/)
+  assert.throws(() => run(hidden, archive), /changed/)
+  const restored = run(hidden, { ...archive, previous: hidden.items[0].version, archived: false })
+  assert.equal(restored.items[0].stock, i.stock)
+  assert.equal(restored.items[0].archived, false)
+  const requested = run(restored, request)
+  assert.throws(() => run(requested, { type: 'undo', event: restored.undo.at(-1)!.event }), /Restore/)
+})
+test('an unconfigured item never generates a reorder after counting zero', () => {
+  const { base, i } = setup()
+  const saved = run(base, { type: 'save', item: { ...i, threshold: null, target: null }, previous: i.version, initial: null })
+  const counted = run(saved, { type: 'count', item: i.id, previous: saved.items[0].version, amount: 0 })
+  assert.equal(plan(counted, counted.items[0]).packs, 0)
+  assert.throws(() => run(base, { type: 'save', item: { ...i, threshold: null }, previous: i.version, initial: null }), /both stocking/)
+})
 test('reserve stays at two across partial and full retrieval, then includes bought but unshelved units', () => {
   const { s, take, i } = setup()
   const partial = run(s, { ...take, amount: 1 })

@@ -92,10 +92,32 @@ test('shared requests, offline trip, checkout, private photo and display access'
   const origin = new URL(page.url()).origin
   const post = (p: Page, path: string, data: object) => p.request.post('/api/' + path, { data, headers: { Origin: origin } })
   async function join(role: string) {
-    const { code } = await (await post(page, 'invite', { name: role, role })).json()
     const p = await browser.newPage({ baseURL: origin, viewport: { width: 375, height: 812 }, hasTouch: true })
-    await p.goto('/')
-    await p.getByLabel('One-time invitation code').fill(code)
+    if (role === 'member') {
+      await page.getByLabel('Household access').click()
+      await page.getByLabel('New device name').fill('Phone')
+      await page.getByLabel('Permissions').selectOption(role)
+      await button(page, 'Create one-time code').click()
+      const pixels = await page.locator('.pair canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const { width, height } = canvas
+        const data = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
+        return { width, height, gray: Array.from(data.filter((_, j) => j % 4 === 0)) }
+      })
+      const { QRCodeReader, BinaryBitmap, HybridBinarizer, RGBLuminanceSource } = await import('@zxing/library')
+      const source = new RGBLuminanceSource(Uint8ClampedArray.from(pixels.gray), pixels.width, pixels.height)
+      const url = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText()
+      const manual = await page.locator('.pair input').inputValue()
+      expect(url === `${origin}/#join=${manual}`).toBe(true)
+      await page.getByLabel('Close', { exact: true }).click()
+      await p.goto(url)
+      await expect(p.getByLabel('One-time invitation code')).toBeVisible()
+      expect(p.url() === `${origin}/`).toBe(true)
+      expect((await p.request.get('/api/state')).status()).toBe(401)
+    } else {
+      const { code } = await (await post(page, 'invite', { name: role, role })).json()
+      await p.goto('/')
+      await p.getByLabel('One-time invitation code').fill(code)
+    }
     await button(p, 'Join household').click()
     await expect(p.getByText('Requested: 2 rolls')).toBeVisible()
     await settled(p)

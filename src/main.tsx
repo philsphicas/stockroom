@@ -9,6 +9,12 @@ import { PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
 import './style.css'
 
+function readInvite() {
+  if (!location.hash.startsWith('#join=')) return ''
+  const code = location.hash.slice(6)
+  history.replaceState(null, '', location.pathname)
+  return code
+}
 const compact = matchMedia('(max-width: 1000px)')
 function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -28,7 +34,7 @@ function Sheet({ title, close, children }: { title: string; close: () => void; c
     <div className="pad">{children}</div>
   </dialog>
 }
-type Modal = { kind: 'item' | 'count' | 'take' | 'missing' | 'request' | 'access' | 'pending'; i?: Item; r?: Need }
+type Modal = { kind: 'item' | 'count' | 'take' | 'missing' | 'request' | 'access' | 'pending' | 'archived'; i?: Item; r?: Need }
   | { kind: 'clear'; requests: Need[]; i?: never; r?: never }
 function describe(s: State, a: Action) {
   if (a.type === 'buy') return 'Checkout: ' + a.lines.map(l =>
@@ -42,11 +48,13 @@ function describe(s: State, a: Action) {
   if (a.type === 'undo') return 'Undo change'
   if (a.type === 'demo') return 'Load samples'
   const i = s.items.find(i => i.id === a.item)
+  if (a.type === 'archive') return `${a.archived ? 'Archive' : 'Restore'} ${i?.name ?? 'item'}`
   if (!i && a.type === 'request') return `Errand: ${a.note}`
   return `${a.type === 'count' ? 'Count' : a.type === 'take' ? 'Take' : 'Request'} ${i?.name ?? 'item'}: ${a.amount ?? 'unsure'} ${i?.unit ?? ''}`
 }
 function receipt(s: State, cmd: Command) {
   const a = cmd.action
+  if (a.type === 'archive') return a.archived ? 'Item archived. Restore it from Archived.' : 'Item restored to shelves.'
   if (a.type === 'clear') return 'Requests cleared. Stock unchanged.'
   if (a.type === 'edit' && !a.amount) return 'Request canceled. Stock unchanged.'
   if (a.type !== 'take') return
@@ -61,6 +69,7 @@ function receipt(s: State, cmd: Command) {
 function App() {
   const { snapshot, send, queue, recent, online, ready, join, sync, error, setError, discard } = useSync()
   const [small, setSmall] = useState(compact.matches)
+  const [invitation, setInvitation] = useState(readInvite)
   const [sheet, setSheet] = useState(location.hash)
   const [shopQuery, searchShop] = useState('')
   const [query, search] = useState('')
@@ -73,7 +82,10 @@ function App() {
     setSheet(hash)
   }
   useEffect(() => {
-    const change = () => setSheet(location.hash)
+    const change = () => {
+      if (location.hash.startsWith('#join=')) setInvitation(readInvite())
+      setSheet(location.hash)
+    }
     const resize = () => setSmall(compact.matches)
     function key(e: KeyboardEvent) {
       if (e.key === '/' && !document.querySelector('dialog') && document.activeElement?.tagName !== 'INPUT') {
@@ -100,11 +112,13 @@ function App() {
       catch (e) { report(e) }
     }}>
       {join ? <p>Set up your first local browser. You can add fictional items or start with empty shelves.</p> :
-        <label>One-time invitation code<input name="code" required autoComplete="off" /></label>}
+        <label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" defaultValue={invitation} /></label>}
       <button className="primary">{join ? 'Start local household' : 'Join household'}</button>
     </form> : <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button>}
   </main>
-  const { device, state: s } = snapshot
+  const { device, state } = snapshot
+  const archived = state.items.filter(i => i.archived)
+  const s = { ...state, items: state.items.filter(i => !i.archived) }
   const display = device.role === 'display'
   const shopping = !display && sheet === '#shopping'
   const counting = !display && sheet === '#count'
@@ -194,7 +208,7 @@ function App() {
       {!online && !counting && <p className="notice">Offline. You can’t see new purchases or changes from others until you reconnect.</p>}
       {alert}
       {queue.filter(q => q.error).map(q => <div className="row notice" key={q.key}>
-        <span>{describe(s, q.cmd.action)} · {date(q.time)} · {q.error}</span>
+        <span>{describe(state, q.cmd.action)} · {date(q.time)} · {q.error}</span>
         <details><summary>Review conflict</summary>
           <p>{q.cmd.action.type === 'clear' ? 'Dismiss this change and review the current requests before clearing again.' :
             'Check the latest list and correct any physical count before dismissing this change.'}</p>
@@ -223,9 +237,12 @@ function App() {
           <div className="bar tools">
             <h1>On the shelves</h1>{searchBox}
             {!display && <button aria-label="Add item" onClick={() => open({ kind: 'item' })}>+ Add item</button>}
+            {!display && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
           </div>
-          <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}</div>
-          {!s.items.length && !display && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
+          <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
+            {!display && !!archived.length && <button onClick={() => open({ kind: 'archived' })}>Archived ({archived.length})</button>}
+          </div>
+          {!state.items.length && !display && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
             <p>Add your first item or explore a fictional household with 30 sample items.</p>
             <button onClick={() => action({ type: 'demo', withRequests: true })}>Load sample items</button></section>}
           {!shown.length && !!s.items.length && <p>No matching items.</p>}
@@ -249,9 +266,6 @@ function App() {
               {!display && <button className="plain edit" aria-label={`Edit ${i.name}`} onClick={() => open({ kind: 'item', i })}><Pencil size={18} /></button>}
             </article>
           })}</div>
-        <footer className="bar">
-          {!display && <button className="plain" aria-label="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /> Household access</button>}
-        </footer>
       </section>
         {!small && <aside className="panel" aria-label="Requests" tabIndex={0}>
           {requests()}
@@ -273,7 +287,7 @@ function App() {
       {feedback}
     </Sheet>}
     {modal?.kind === 'pending' && <Dialog title="Pending changes" close={close}>
-      {queue.map(q => <p key={q.key}>{describe(s, q.cmd.action)} · {date(q.time)} · {q.error || 'Waiting to sync'}</p>)}
+      {queue.map(q => <p key={q.key}>{describe(state, q.cmd.action)} · {date(q.time)} · {q.error || 'Waiting to sync'}</p>)}
       {!queue.length && <p>All changes synced.</p>}
       <button type="button" onClick={() => { close(); void sync() }}>Refresh</button>
     </Dialog>}
@@ -283,8 +297,21 @@ function App() {
       <button type="button" onClick={close}>Keep requests</button>
       <button className="primary">Confirm clear</button>
     </Dialog>}
-    {modal?.kind === 'item' && <ItemForm s={s} send={send} close={close} i={i} count={() => open({ kind: 'count', i })} />}
-    {modal?.kind === 'access' && <Access s={s} device={device} close={close} />}
+    {modal?.kind === 'archived' && <Dialog title="Archived items" close={close} submit={async data => {
+      const item = archived.find(i => i.id === data.get('restore'))
+      if (!item) throw new Error('This item is no longer archived.')
+      await send({ type: 'archive', item: item.id, previous: item.version, archived: false })
+      search('')
+      setFilter('All items')
+    }}>
+      {!archived.length && <p>No archived items.</p>}
+      {archived.map(i => <div className="line" key={i.id}>
+        <span>{i.name}<small>{i.costco && `Costco #${i.costco} · `}{stock(i)}</small></span>
+        <button name="restore" value={i.id}>Restore</button>
+      </div>)}
+    </Dialog>}
+    {modal?.kind === 'item' && <ItemForm s={state} send={send} close={close} i={i} count={() => open({ kind: 'count', i })} />}
+    {modal?.kind === 'access' && <Access s={state} device={device} close={close} />}
     {modal?.kind === 'request' && r && <Dialog title={i?.name ?? 'Edit request'} close={close} submit={data =>
       send({ type: 'edit', request: r.id, previous: r.version, note: value(data, 'note'),
         amount: data.has('cancel') ? 0 : i ? Number(data.get('amount')) : r.amount })}>

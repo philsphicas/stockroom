@@ -34,7 +34,8 @@ export function PutAway({ s, send, report }: Props & { report: (e: unknown) => v
 
 export function Shopping({ s, send, query }: Props & { query: string }) {
   const [store, setStore] = useState('')
-  const [cart, setCart] = useState<Line[]>(() => JSON.parse(localStorage.getItem('cart') ?? '[]'))
+  const [storedCart, setCart] = useState<Line[]>(() => JSON.parse(localStorage.getItem('cart') ?? '[]'))
+  const cart = storedCart.filter(l => !l.item || s.items.some(i => i.id === l.item))
   const [modal, setModal] = useState('')
   const [message, setMessage] = useState('')
   const [gaps, setGaps] = useState<Record<string, number>>(() => JSON.parse(sessionStorage.getItem('gaps') ?? '{}'))
@@ -42,6 +43,12 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
     localStorage.setItem('cart', JSON.stringify(lines))
     setCart(lines)
   }
+  useEffect(() => {
+    if (cart.length !== storedCart.length) {
+      update(cart)
+      setMessage('An item no longer on the shelves was removed from this cart.')
+    }
+  }, [s, storedCart])
   function saveGaps(next: Record<string, number>) {
     sessionStorage.setItem('gaps', JSON.stringify(next))
     setGaps(next)
@@ -68,9 +75,9 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       <div className="grow"><h3>{i.name}</h3>
         <p>{i.spec}</p>
         <small>{stock(i)} · {requested} requested · {pending} bought</small>
-        <small>Counted {date(i.verified)} · Reorder at {i.threshold}, target {i.target}</small>
+        <small>{i.verified ? `Counted ${date(i.verified)}` : 'Never counted'} · {i.target === null ? 'No reorder rule' : `Reorder at ${i.threshold}, target ${i.target}`}</small>
         <p>{reserve === null ? 'Verify before buying.' :
-          `Reserve ${reserve}${amount ? ` → ${reserve + amount * pack.size} after ${amount} × ${pack.size}` : ' · above reorder point'}`}</p>
+          `Reserve ${reserve}${amount ? ` → ${reserve + amount * pack.size} after ${amount} × ${pack.size}` : i.target === null ? '' : ' · above reorder point'}`}</p>
         <small>{pack.store} · {units(i, pack.size)} per {packageName}</small>
         {gap > 0 && <button onClick={() => saveGaps({ ...gaps, [i.id]: 0 })}>Still {gap} short · mark sufficient</button>}
         {i.costco ? <><a target="_blank" rel="noreferrer" href={i.url || `https://www.costco.com/s?keyword=${i.costco}`}>Costco #{i.costco} ↗</a>
@@ -97,9 +104,10 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       <button disabled={cart.some(l => l.extra === e.id)}
         onClick={() => update([...cart, { extra: e.id, item: null, packs: 1, size: 1, store: store || 'Other' }])}>Add to cart</button>
     </div>)}
-    {['Needed', 'Restock', 'Finish this trip', 'Check count', 'Have enough'].map(group => {
+    {['Needed', 'Restock', 'Finish this trip', 'Check count', 'Have enough', 'No reorder rule'].map(group => {
       const list = items.filter(i => {
-        const { group: category, reserve } = plan(s, i)
+        const { group: category, reserve, requested } = plan(s, i)
+        if (category === 'No reorder rule' && !query.trim() && !requested) return false
         return (category === 'Have enough' && reserve !== null && gaps[i.id] > reserve ? 'Finish this trip' : category) === group
       })
       if (!list.length) return null
@@ -117,7 +125,7 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
         const i = s.items.find(i => i.id === l.item)
         if (!i) continue
         const { reserve, packs } = plan(s, i)
-        if (reserve !== null && packs && reserve + l.size * l.packs < i.target) next[i.id] = i.target
+        if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[i.id] = i.target
       }
       await send({ type: 'buy', lines })
       update([])

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Camera, ScanBarcode, X } from 'lucide-react'
+import { QRCodeCanvas } from 'qrcode.react'
 import { categories, factor, type Device, type Item, type State } from './model'
 import { CountFields, formTotal, packaging } from './counting'
 import { api } from './sync'
@@ -80,6 +81,7 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
     finally { URL.revokeObjectURL(url) }
   }
   return <Dialog title={i ? 'Edit item' : 'New item'} close={close} submit={async data => {
+    if (i && data.has('archive')) return send({ type: 'archive', item: i.id, previous: i.version, archived: true })
     const jpeg = picture && await photo(picture)
     const link = !url && !costco && lookup ? costcoLink(lookup.trim()) : { costco, url }
     const title = name.trim() || (link.costco ? `Costco #${link.costco}` : upc ? `UPC ${upc}` : 'Unidentified item')
@@ -92,7 +94,9 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
       category, spec: value(data, 'spec'), unfinished: !name.trim() || data.has('unfinished'),
       aliases: value(data, 'aliases'), photo: jpeg ? crypto.randomUUID() : i?.photo ?? null, upc, outer: data.has('outer'),
       ...link, options: [{ store: options[0].store, size: factor(levels, buy) }, ...options.slice(1)],
-      usual: Number(data.get('usual')) * factor(levels, pick), threshold: Number(data.get('threshold')), target: Number(data.get('target')),
+      usual: Number(data.get('usual')) * factor(levels, pick),
+      threshold: data.get('threshold') ? Number(data.get('threshold')) : null,
+      target: data.get('target') ? Number(data.get('target')) : null,
     } }, jpeg)
   }}>
     {i && <div className="buy"><div className="row"><Picture i={i} /><div><h3>{i.name}</h3><p>{i.spec}</p></div><button type="button" onClick={count}>Count</button></div></div>}
@@ -134,9 +138,10 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
       <NumberField name="usual" label={`Usual quantity (${levels[pick].name})`} min={1} initial={i ? i.usual / factor(packaging(i).levels, packaging(i).pick) : 1} />
     </div>
     <div className="columns">
-      <NumberField name="threshold" label="Reorder at" initial={i?.threshold ?? 0} />
-      <NumberField name="target" label="Target" min={1} initial={i?.target ?? 1} />
+      <NumberField optional name="threshold" label="Reorder at" initial={i ? i.threshold ?? undefined : 0} />
+      <NumberField optional name="target" label="Target" min={1} initial={i ? i.target ?? undefined : 1} />
     </div>
+    <small>Leave both blank to turn off automatic shopping suggestions.</small>
     {options.map((o, n) => <div className="columns" key={n}>
       <label>{n ? 'Alternate' : 'Preferred'} store<input required value={o.store}
         onChange={e => setOptions(options.map((x, j) => j === n ? { ...x, store: e.target.value } : x))} /></label>
@@ -155,6 +160,7 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
       <label>Retailer link (HTTPS)<input name="url" type="url" pattern="https://.*" value={url} onChange={e => setUrl(e.target.value)} /></label>
     </details>
     <button className="primary">Save item</button>
+    {i && <button name="archive" formNoValidate>Archive item</button>}
   </Dialog>
 }
 
@@ -176,25 +182,36 @@ async function exportData(s: State) {
 }
 export function Access({ s, device, close }: { s: State; device: Device; close: () => void }) {
   const [devices, setDevices] = useState<(Device & { expires: number | null })[]>([])
-  const [code, setCode] = useState('')
+  const [invite, setInvite] = useState<{ code: string; permissions: string }>()
   const [error, setError] = useState('')
   async function load() { setDevices(await api('devices')) }
   useEffect(() => { load().catch(e => setError(String(e))) }, [])
   return <Dialog title="Household access" close={close}>
     {devices.map(d => <div className="row" key={d.id}><span>{d.name} · {d.role} {d.expires ? '(invited)' : ''}</span>
       {d.id === device.id ? <small>This browser</small> : <button type="button" onClick={async () => {
-        try { await api('revoke', { id: d.id }); await load(); setCode('') } catch (e) { setError(String(e)) }
+        try { await api('revoke', { id: d.id }); setInvite(undefined); await load() } catch (e) { setError(String(e)) }
       }}>Revoke</button>}</div>)}
     <label>New device name<input name="name" required maxLength={60} /></label>
     <label>Permissions<select name="role"><option value="display">Display · requests only</option><option value="member">Member · full access</option></select></label>
     <button type="button" onClick={async e => {
-      const data = new FormData(e.currentTarget.form!)
+      const form = e.currentTarget.form!
+      if (!form.reportValidity()) return
+      const data = new FormData(form)
+      setError('')
       try {
-        setCode((await api<{ code: string }>('invite', Object.fromEntries(data))).code)
+        const { code } = await api<{ code: string }>('invite', Object.fromEntries(data))
+        setInvite({ code, permissions: data.get('role') === 'member' ? 'Member · full access' : 'Display · requests only' })
         await load()
       } catch (e) { setError(String(e)) }
     }}>Create one-time code</button>
-    {code && <label>Use within 15 minutes<input readOnly value={code} onFocus={e => e.target.select()} /></label>}
+    {invite && <section className="pair">
+      <strong>{invite.permissions}</strong>
+      <p>On the iPhone, open Camera, point it at this code and tap the link. Choose Join household to confirm.</p>
+      <QRCodeCanvas value={`${location.origin}/#join=${invite.code}`} size={220} marginSize={4} level="M" aria-label="One-time invitation QR code" />
+      <label>Or enter this code manually at {location.host} within 15 minutes
+        <input readOnly value={invite.code} onFocus={e => e.target.select()} />
+      </label>
+    </section>}
     <button type="button" onClick={() => exportData(s).catch(e => setError(String(e)))}>Export inventory & photos</button>
     {error && <p role="alert">{error}</p>}
   </Dialog>

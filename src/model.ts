@@ -27,8 +27,9 @@ const item = z.object({
   packaging: z.object({ levels: z.array(level).min(1).max(10), pick: count, buy: count }).optional(),
   upc: z.string().regex(/^(?:\d{8}|\d{12,14})?$/), costco: z.string().regex(/^\d{0,30}$/),
   outer: z.boolean(), url: z.union([z.literal(''), z.string().url().max(500).regex(/^https:\/\//)]),
-  usual: qty, threshold: count, target: qty, options: z.array(option).min(1).max(10),
-}).refine(i => i.target > i.threshold, 'Target must exceed reorder point')
+  usual: qty, threshold: count.nullable(), target: qty.nullable(), options: z.array(option).min(1).max(10),
+}).refine(i => i.threshold === null ? i.target === null : i.target !== null && i.target > i.threshold,
+  'Enter both stocking levels or neither. Target must exceed reorder point.')
   .refine(i => {
     if (!i.packaging) return true
     const { levels, pick, buy } = i.packaging
@@ -43,6 +44,7 @@ const line = z.object({ item: id.nullable(), extra: id.nullable(), store: text, 
 export const command = z.object({
   id, action: z.discriminatedUnion('type', [
     z.object({ type: z.literal('save'), item, previous: id.nullable(), initial: count.nullable() }),
+    z.object({ type: z.literal('archive'), item: id, previous: id, archived: z.boolean() }),
     z.object({ type: z.literal('count'), item: id, previous: id, amount: count.nullable() }),
     z.object({ type: z.literal('request'), item: id.nullable(), amount: qty, note }),
     z.object({ type: z.literal('edit'), request: id, previous: id, amount: count, note }),
@@ -60,6 +62,7 @@ export type Command = z.infer<typeof command>
 export type Action = Command['action']
 export type Line = z.infer<typeof line>
 export type Item = z.infer<typeof item> & {
+  archived?: boolean
   stock: number | null; counted: string | null; verified: number | null; check: boolean; updated: number; version: string
 }
 export type Need = { id: string; item: string | null; amount: number; note: string; version: string }
@@ -75,9 +78,10 @@ export function plan(s: State, i: Item, store = '') {
   const requested = requestFor(s, i)?.amount ?? 0
   const pending = s.purchases.filter(p => p.item === i.id).reduce((n, p) => n + p.amount, 0)
   const reserve = i.stock === null || i.check ? null : i.stock - requested + pending
-  const packs = reserve !== null && reserve <= i.threshold ? Math.ceil((i.target - reserve) / pack.size) : 0
+  const packs = !i.archived && reserve !== null && i.threshold !== null && i.target !== null && reserve <= i.threshold
+    ? Math.ceil((i.target - reserve) / pack.size) : 0
   return { pack, pending, requested, reserve, packs,
-    group: reserve === null ? 'Check count' : reserve < 0 ? 'Needed' : packs ? 'Restock' : 'Have enough' }
+    group: i.target === null ? 'No reorder rule' : reserve === null ? 'Check count' : reserve < 0 ? 'Needed' : packs ? 'Restock' : 'Have enough' }
 }
 
 export class Conflict extends Error {}
@@ -110,6 +114,11 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
   const { action: a, id } = cmd
   requireThat(allowed(device.role, a), 'This display can only manage requests.')
   const s = structuredClone(base)
+  function active(key: string) {
+    const i = find(s.items, key)
+    requireThat(!i.archived, 'Restore the archived item first.')
+    return i
+  }
   function touch(i: Item) { i.version = id; i.updated = now }
   function fulfill(i: Item, key: string | null, amount: number) {
     const r = requestFor(s, i)
@@ -133,10 +142,20 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         }
       }
       return s
+    case 'archive': {
+      const i = find(s.items, a.item)
+      requireThat(i.version === a.previous && !!i.archived !== a.archived, 'Item changed. Review the latest details.')
+      requireThat(!requestFor(s, i) && !s.purchases.some(p => p.item === i.id),
+        'Resolve open requests and put away purchases before archiving.')
+      i.archived = a.archived
+      touch(i)
+      break
+    }
     case 'save': {
       const old = s.items.find(i => i.id === a.item.id)
       requireThat((old?.version ?? null) === a.previous, 'Item changed. Review the latest details.')
       if (old) {
+        requireThat(!old.archived, 'Restore the archived item first.')
         Object.assign(old, a.item)
         touch(old)
       } else s.items.push({ ...a.item, stock: a.initial, counted: a.initial === null ? null : id,
@@ -144,7 +163,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
       break
     }
     case 'count': {
-      const i = find(s.items, a.item)
+      const i = active(a.item)
       requireThat(i.version === a.previous, 'Stock changed. Count again before correcting it.')
       i.check = a.amount === null
       if (!i.check) { i.stock = a.amount; i.verified = now; i.counted = id }
@@ -153,7 +172,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
     }
     case 'request':
       if (a.item) {
-        const i = find(s.items, a.item)
+        const i = active(a.item)
         requireThat(!requestFor(s, i), 'Already requested. Edit the existing request instead.')
       } else requireThat(a.note, 'Enter an errand.')
       s.requests.push({ id, item: a.item, note: a.note, amount: a.amount, version: id })
@@ -176,7 +195,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
       break
     }
     case 'take': {
-      const i = find(s.items, a.item)
+      const i = active(a.item)
       requireThat(i.counted === a.counted, 'A newer count may already include this retrieval.')
       requireThat(i.stock !== null && i.stock >= a.amount, 'Verify stock before deducting these units.')
       i.stock -= a.amount
@@ -195,7 +214,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         requireThat(!!l.extra !== !!l.item, 'Choose a product or a one-off.')
         if (l.extra) s.extras.splice(s.extras.indexOf(find(s.extras, l.extra)), 1)
         if (l.item) {
-          find(s.items, l.item)
+          active(l.item)
           requireThat(l.size * l.packs <= 1_000_000, 'Purchase too large.')
           s.purchases.push({ id: derivedId(id, n), item: l.item, amount: l.size * l.packs, store: l.store })
         }
@@ -232,10 +251,10 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         else if (c.before) rows.push(c.before)
       }
       for (const r of s.requests) if (r.item) {
-        find(s.items, r.item)
+        active(r.item)
         requireThat(s.requests.filter(x => x.item === r.item).length === 1, 'A replacement request exists.')
       }
-      for (const p of s.purchases) find(s.items, p.item)
+      for (const p of s.purchases) active(p.item)
       s.undo.splice(s.undo.indexOf(u), 1)
       return s
     }
