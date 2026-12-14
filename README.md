@@ -1,2 +1,51 @@
-# stockroom
-Shared household stockroom inventory, retrieval requests, and shopping lists
+# Stockroom
+
+Stockroom tracks **only the units on the stockroom shelves**. A shared request list records what to bring home. Shopping suggestions account for those requests and purchases that haven't reached the shelves yet.
+
+## Run locally
+
+Use Node.js 22.19+ or a current LTS release and npm. From the repository root:
+
+```sh
+npm ci
+npm run dev
+```
+
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in the browser you want to use first. Choose **Start local household**, then **Load sample items** for six fictional products, or **Add item** to start empty. The first browser becomes the local owner. Use the same hostname each time; `localhost` and `127.0.0.1` have separate browser storage.
+
+The command builds the React app, applies local D1 migrations and runs the Worker, assets and private R2 bucket with Wrangler on loopback. No cloud account, remote resources or deployment are needed. Data persists in the ignored `.wrangler/` directory. Restart the command after frontend changes. Close other Stockroom tabs and reopen to activate a new offline build.
+
+### Add another browser
+
+Open **Household access** (gear), name a browser, choose its permissions and create a single-use code. In a second browser or profile, open the same URL and enter the code within 15 minutes. Each enrolled browser has its own revocable cookie. **Member** allows full management. **Display** provides larger inventory tiles and request controls; the Worker rejects stock, shopping and administrative changes from displays. Revoke individual browsers in Household access. Keep at least one member enrolled; clearing all member cookies loses browser access to that local household.
+
+The loopback preview cannot be opened from another physical device. A real phone or pinned display needs a shared HTTPS origin. This repository has a local-only database placeholder, no production bootstrap and no deployment configuration for a real household. Do not expose the local preview or enable `LOCAL_DEMO` on a public service.
+
+## Try a trip
+
+1. Tap **Paper towels** to request two rolls. Tap again to edit, add a note or cancel. **Undo** reverses your browser's latest available change, provided later work hasn't superseded it. Use **+ Errand** for a task without inventory. Press `/` to search by name, alias or code.
+2. Open [Bring home](http://127.0.0.1:8787/#bring). Take both rolls or change the quantity. Taking one leaves one requested. **Not found** can record a confirmed zero or flag an uncertain count for checking without changing the physical count.
+3. Open [Shopping](http://127.0.0.1:8787/#shopping). The sample starts with four rolls, two requested, a reorder point of three and a target of twelve. Both before and after retrieval the projected reserve is two, so the preferred store suggests one twelve-pack.
+4. Add it to the cart. Only **Confirm checkout** records a purchase. The reserve becomes fourteen, but only two rolls are on the shelf. **Put all away** raises stock to fourteen. Alternatively, split a purchase between requests, other home use and the shelf. Only the shelf portion increases stock.
+
+Projected reserve is physical units minus requests plus unallocated purchases. At or below the reorder point, suggestions round up to whole packs to reach the target. Alternate stores share the same stock. Partial top-ups above the reorder point are optional for the current shopping session. The cart is local to the browser; confirmed purchases are shared. Unknown or uncertain counts require verification rather than an automatic order. Count unknown stock before shelving new purchases, excluding the unshelved units.
+
+Use **Add item** to enter full packs and loose units, choose a photo, or read a barcode from a picture. Confirm the code and package size yourself. UPC/EAN and Costco numbers are independent strings. Product links and number copying are manual; there is no retailer or food catalog lookup.
+
+## Offline use and recovery
+
+Wait for **Saved offline** and **0 pending** before disconnecting. The service worker caches the app and resized photos. IndexedDB stores the most recent household state and queued actions. The app retries on open, focus, reconnect and every 20 seconds while visible. Device enrollment, new photo uploads and access management need a connection. A disconnected device cannot see other shoppers' changes or be remotely wiped. Use trusted browser profiles and avoid private browsing for persistent use.
+
+Each action has a stable ID. D1 records the event and updates the household snapshot in one conditional SQLite statement. Retries return current state without applying the action twice. An offline retrieval still deducts units after cancellation but never closes a replacement request. Newer counts or insufficient stock leave a visible conflict. Review the original action, reconcile the physical count and any remaining request, then dismiss it. Do not clear browser data while changes are pending.
+
+**Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps reversal data for the latest 25 reversible changes. This single-household design is bounded by D1's row size. R2 does not automatically remove superseded photos.
+
+## Checks
+
+```sh
+npm test
+npx playwright install webkit
+npm run test:browser
+```
+
+The browser check builds the app and runs isolated Wrangler storage on port 8795. It exercises desktop and touch-sized WebKit views, display permissions, offline reloads, retries, conflicts, checkout, split allocation and cached photos. It does not replace testing camera capture, pinned-page sessions and sleep/wake on actual devices.

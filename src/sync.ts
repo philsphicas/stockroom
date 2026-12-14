@@ -1,0 +1,153 @@
+import { openDB, type DBSchema } from 'idb'
+import { useEffect, useState } from 'react'
+import { apply, command, type Action, type Command, type Device, type State } from './model'
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public bootstrap = false) { super(message) }
+}
+export async function api<T>(path: string, data?: unknown): Promise<T> {
+  const response = await fetch('/api/' + path, {
+    method: data === undefined ? 'GET' : 'POST',
+    body: data instanceof Blob ? data : JSON.stringify(data),
+    signal: AbortSignal.timeout(12000),
+  })
+  if (!response.ok) {
+    const body = await response.json<{ error: string; bootstrap?: boolean }>()
+    throw new ApiError(body.error, response.status, body.bootstrap)
+  }
+  return response.json<T>()
+}
+type Snapshot = { device: Device; state: State; revision: number; synced: number }
+type Entry = { cmd: Command; device: string; time: number; error?: string }
+interface Store extends DBSchema {
+  snapshot: { key: string; value: Snapshot }
+  queue: { key: number; value: Entry }
+}
+const db = openDB<Store>('stockroom', 1, {
+  upgrade(store) {
+    store.createObjectStore('snapshot')
+    store.createObjectStore('queue', { autoIncrement: true })
+  },
+})
+async function entries() {
+  const tx = (await db).transaction('queue')
+  const [values, keys] = await Promise.all([tx.store.getAll(), tx.store.getAllKeys()])
+  return values.map((entry, n) => ({ ...entry, key: keys[n] }))
+}
+async function save(result: Snapshot, key?: number) {
+  const tx = (await db).transaction(['snapshot', 'queue'], 'readwrite')
+  const snapshots = tx.objectStore('snapshot')
+  const prior = await snapshots.get('current')
+  if (!prior || prior.revision <= result.revision || prior.device.id !== result.device.id)
+    await snapshots.put({ ...result, synced: Date.now() }, 'current')
+  if (key !== undefined) await tx.objectStore('queue').delete(key)
+  await tx.done
+}
+async function warm(state: State, online: boolean) {
+  if (!navigator.serviceWorker || !window.caches) return false
+  await navigator.serviceWorker.ready
+  const photos = await caches.open('photos')
+  const urls = new Set(state.items.filter(i => i.photo).map(i => '/api/photos/' + i.photo))
+  for (const url of urls) if (!await photos.match(url)) {
+    if (!online) return false
+    await photos.add(url)
+  }
+  return true
+}
+export function useSync() {
+  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const [queue, setQueue] = useState<Awaited<ReturnType<typeof entries>>>([])
+  const [join, setJoin] = useState<boolean>()
+  const [error, setError] = useState('')
+  const [online, setOnline] = useState(navigator.onLine)
+  const [ready, setReady] = useState(false)
+  const [busy] = useState(() => ({ active: false, again: false }))
+  async function renderLocal() {
+    const cached = await (await db).get('snapshot', 'current')
+    const rows = await entries()
+    if (!cached) return
+    let state = cached.state
+    const local = rows.filter(r => r.device === cached.device.id)
+    for (const r of local) {
+      if (r.error || state.undo.some(u => u.event === r.cmd.id)) continue
+      try { state = apply(state, r.cmd, cached.device, r.time) }
+      catch (e) { r.error = String(e) }
+    }
+    setQueue(local)
+    setSnapshot({ ...cached, state })
+  }
+  async function sync() {
+    if (busy.active) { busy.again = true; return }
+    busy.active = true
+    try {
+      await renderLocal()
+      if (!navigator.onLine) {
+        setOnline(false)
+        const snapshot = await (await db).get('snapshot', 'current')
+        if (snapshot) void warm(snapshot.state, false).then(setReady).catch(() => setReady(false))
+        return
+      }
+      let latest = await api<Snapshot>('state')
+      setJoin(undefined)
+      for (const row of await entries()) {
+        if (row.device !== latest.device.id || row.error) continue
+        try {
+          latest = await api<Snapshot>('actions', row.cmd)
+          await save(latest, row.key)
+        } catch (e) {
+          if (!(e instanceof ApiError) || ![400, 403, 409].includes(e.status)) throw e
+          await (await db).put('queue', { ...row, error: e.message }, row.key)
+        }
+      }
+      await save(latest)
+      await renderLocal()
+      setOnline(true)
+      void warm(latest.state, true).then(setReady).catch(() => setReady(false))
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        setJoin(e.bootstrap)
+        setSnapshot(undefined)
+        setQueue([])
+        await (await db).delete('snapshot', 'current')
+        localStorage.removeItem('cart')
+        sessionStorage.removeItem('gaps')
+        if (window.caches) await caches.delete('photos')
+      } else {
+        setOnline(false)
+        if (!(e instanceof TypeError)) setError(String(e))
+      }
+    } finally {
+      busy.active = false
+      if (busy.again) { busy.again = false; void sync() }
+    }
+  }
+  useEffect(() => {
+    if (navigator.serviceWorker) navigator.serviceWorker.register('/sw.js').catch(e => setError(String(e)))
+    const refresh = () => { if (!document.hidden) void sync() }
+    const events = ['online', 'offline', 'focus', 'pageshow']
+    events.forEach(name => window.addEventListener(name, refresh))
+    document.addEventListener('visibilitychange', refresh)
+    const timer = setInterval(refresh, 20000)
+    refresh()
+    return () => {
+      clearInterval(timer)
+      events.forEach(name => window.removeEventListener(name, refresh))
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+  async function send(action: Action) {
+    if (!snapshot) return
+    const cmd = command.parse({ id: crypto.randomUUID(), action })
+    const time = Date.now()
+    apply(snapshot.state, cmd, snapshot.device, time)
+    await (await db).add('queue', { cmd, device: snapshot.device.id, time })
+    await renderLocal()
+    void sync()
+  }
+  async function discard(key: number) {
+    await (await db).delete('queue', key)
+    await renderLocal()
+    void sync()
+  }
+  return { snapshot, send, queue, online, ready, join, sync, error, setError, discard }
+}

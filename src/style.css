@@ -1,0 +1,131 @@
+:root {
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #183833;
+  background: #f6f6f1;
+  --green: #146052;
+  --muted: #536962;
+  --line: #dfe4dd;
+}
+* { box-sizing: border-box }
+body, dialog { overflow-wrap: anywhere }
+button, input, select { font: inherit; color: inherit; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: white; padding: 9px 14px }
+button, a, summary { cursor: pointer; touch-action: manipulation; font-weight: 600 }
+button, a, h2, .brand, .actions, .toolbar, .row, .search, nav, header .wrap, .status, .line, .product span {
+  display: flex; align-items: center; gap: 9px;
+}
+button { justify-content: center; font-size: .91rem }
+button:disabled { opacity: .6; cursor: default }
+button:hover:not(:disabled), .filters button[aria-pressed=true] { background: #e0eee6; color: #11443a }
+button.primary { background: var(--green); color: white; border-color: transparent }
+button.primary:hover:not(:disabled) { background: #103f36; color: white }
+button.icon { border: 0; padding: 10px; background: transparent }
+a { color: var(--green); min-height: 44px }
+:focus-visible { outline: 3px solid #cc7722; outline-offset: 2px }
+.wrap { width: min(1320px, 94%); margin: auto; padding-bottom: 60px }
+header { background: #123f38; color: #fff }
+header .wrap { padding: 13px 0; justify-content: space-between }
+.brand { font-size: 1.38rem; font-weight: 700; letter-spacing: -.6px }
+.brand svg { color: #f5c272; width: 29px; height: 29px }
+nav a { padding: 10px 19px; text-decoration: none; border-radius: 10px; color: #d7e8e1 }
+nav a[aria-current], nav a:hover { background: #ffffff20; color: white }
+.row { justify-content: space-between; flex-wrap: wrap }
+.status, small { font-size: .84rem; color: var(--muted); font-weight: 450 }
+small { display: block }
+.status { justify-content: flex-start; min-height: 48px; gap: 15px }
+.status button { font-size: inherit; border: none; padding: 0 4px; background: transparent }
+.status button:last-child:not(:first-child) { color: var(--green); margin-left: auto }
+h1,h2,h3,p { margin: 0 }
+h1 { font-size: clamp(1.8rem, 3vw, 2.45rem); letter-spacing: -.04em; margin-right: auto }
+h2 { font-size: 1.26rem; letter-spacing: -.4px }
+h3 { font-size: 1.07rem }
+.title { margin: 15px 0 24px }
+.search { flex-direction: row; padding: 0 12px; background: white; border-radius: 12px; border: 1px solid var(--line); color: var(--muted) }
+.search input { border: none; padding: 0; color: #163c35; width: min(26vw, 320px) }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 30%); gap: 30px; align-items: start }
+.panel, .tile, .line, .notice, .welcome { background: #fff; border-radius: 17px; border: 1px solid var(--line); padding: 20px }
+.panel { position: sticky; top: 14px; max-height: calc(100dvh - 30px); overflow: auto }
+.panel p, .panel .link { margin: 14px 0 }
+.empty { color: var(--muted); padding: 18px 0; border-top: 1px solid var(--line) }
+.badge { font-size: .84rem; background: #e4eee7; border-radius: 50%; min-width: 25px; text-align: center; padding: 3px }
+.toolbar { flex-wrap: wrap; margin-bottom: 18px }
+.filters button { border-radius: 99px; padding: 8px 16px }
+.filters button[aria-pressed=true] { border-color: #84ab99 }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px), 1fr)); gap: 17px }
+.tile { overflow: hidden; padding: 0; display: flex; flex-direction: column; box-shadow: 0 3px 5px #193d3210 }
+.tile.selected { box-shadow: 0 0 0 2px var(--green) }
+.product { flex: 1; width: 100%; flex-direction: column; align-items: stretch; padding: 0 0 15px; gap: 3px; border: none; text-align: left; justify-content: start }
+.product:focus-visible { outline-offset: -4px }
+.picture { width: 100%; height: 150px; object-fit: cover; background: #e9ebe6; display: grid; place-items: center; color: var(--muted) }
+.product strong, .product small, .product span:not(.picture) { margin: 0 15px }
+.product strong { font-size: 1.15rem; margin-top: 10px; letter-spacing: -.3px }
+.product span:not(.picture) { color: var(--green); padding-top: 10px; margin-top: auto }
+.selected .product { background: #edf6ee }
+.tile .row { border-top: 1px solid var(--line); padding: 0 7px }
+.tile .row button { background: transparent; border: none; color: var(--muted); font-weight: 500; padding: 7px }
+.line { margin: 10px 0; gap: 17px; flex-wrap: wrap; padding: 16px }
+.line .picture { width: 82px; height: 76px; border-radius: 10px }
+.line p { margin: 5px 0 }
+.line button:not(.primary) { color: var(--green) }
+.panel .line { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 15px 0; gap: 9px }
+.panel .picture { width: 56px; height: 56px }
+.grow { flex: 1; min-width: 95px }
+.actions { flex-wrap: wrap }
+section, details, main > h2 { margin-top: 22px }
+summary { padding: 12px 0 }
+.notice, [role=alert] { padding: 15px; margin: 10px 0; background: #fff0cc; color: #724913; border-radius: 12px; border-color: #ecd6a1 }
+.notice .row + .row { margin-top: 10px }
+[role=alert] { color: #852921; background: #ffe3dd }
+pre { white-space: pre-wrap; font-size: .8rem }
+.welcome { margin: 12vh auto; width: min(90%, 440px); padding: 32px }
+dialog { width: min(94%, 510px); max-height: 90dvh; padding: 23px; color: inherit; border-radius: 20px; border: none }
+dialog::backdrop { background: #08252180 }
+fieldset, .welcome form { display: grid; gap: 16px; border: 0; margin: 15px 0 0; min-width: 0; padding: 0 }
+label { display: block; font-size: .92rem; font-weight: 600; min-width: 0 }
+label input, label select { display: block; width: 100%; font-size: 16px; font-weight: 400; margin-top: 5px }
+input[type=checkbox] { display: inline-block; width: 22px; height: 22px; min-height: 0; vertical-align: middle }
+input[type=file] { padding: 8px }
+details label { margin: 12px 0 }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.display .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)) }
+.display .product strong { font-size: 1.5rem }
+.display button { font-size: 1.09rem; min-height: 52px }
+.display .product .picture { height: 185px }
+@media(max-width: 940px) {
+  .layout { gap: 16px; grid-template-columns: minmax(0, 1fr) 296px }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+  nav a { padding: 9px }
+  .panel { padding: 14px }
+}
+@media(max-width: 720px) {
+  .wrap { width: 92% }
+  header .wrap { flex-wrap: wrap; padding: 8px 0 }
+  nav { order: 3; width: 100%; gap: 0; justify-content: space-between }
+  nav a { padding: 8px; font-size: .86rem; gap: 5px }
+  .layout { display: flex; flex-direction: column }
+  .layout > * { width: 100% }
+  .panel { position: static; max-height: none }
+  .display aside { order: -1 }
+  .status { font-size: .76rem; gap: 4px 10px; padding-bottom: 6px }
+  .status button { padding: 0 }
+  .title { margin: 9px 0 16px }
+  .search { order: 3; width: 100% }
+  .search input { width: 100%; margin: 0 }
+  .toolbar { gap: 6px }
+  .toolbar select { max-width: 100% }
+  .filters { display: grid; grid-template-columns: auto auto auto auto; gap: 4px }
+  .filters button { padding: 8px 4px; font-size: .8rem }
+  .product .picture { height: 112px }
+  .product strong { font-size: 1rem }
+  .product strong, .product small, .product span:not(.picture) { margin-left: 10px; margin-right: 10px }
+  .product span:not(.picture), .tile .row button { font-size: .83rem; gap: 4px }
+  .line { gap: 10px; padding: 13px }
+  .line .picture { width: 52px; height: 52px; align-self: start }
+  .line .actions { width: 100% }
+  .line > .primary { width: 100% }
+  .tile .row { padding: 0 3px; gap: 0 }
+  dialog { padding: 18px }
+}
+@media(max-width: 380px) {
+  nav a { flex-direction: column; padding: 4px }
+  .tile .row button svg { display: none }
+}

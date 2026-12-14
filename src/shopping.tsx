@@ -1,0 +1,132 @@
+import { useEffect, useState } from 'react'
+import { Check, Copy, ShoppingCart } from 'lucide-react'
+import { plan, requestFor, type Item, type Line, type State } from './model'
+import { date, Dialog, matches, NumberField, Picture, stock, units, value, type Props } from './ui'
+
+function allocation(s: State, p: State['purchases'][number], direct = 0, other = 0) {
+  const i = s.items.find(i => i.id === p.item)!
+  return { purchase: p.id, counted: i.counted, request: requestFor(s, i)?.id ?? null, direct, other }
+}
+export function PutAway({ s, send, report }: Props & { report: (e: unknown) => void }) {
+  const [selected, select] = useState<{ state: State; purchase: State['purchases'][number] }>()
+  const p = selected?.purchase
+  const i = selected?.state.items.find(i => i.id === p?.item)
+  if (!s.purchases.length) return null
+  return <section className="notice">
+    <div className="row"><h2>Bought, not put away</h2>
+      <button onClick={() => send({ type: 'allocate', rows: s.purchases.map(p => allocation(s, p)) }).catch(report)}>Put all away</button></div>
+    {s.purchases.map(p => {
+      const i = s.items.find(i => i.id === p.item)!
+      return <div className="row" key={p.id}><span>{i.name} · {units(i, p.amount)} from {p.store}</span>
+        <button onClick={() => select({ state: s, purchase: p })}>Split / put away</button></div>
+    })}
+    {selected && p && i && <Dialog title={`Put away ${i.name}`} close={() => select(undefined)} submit={async data => {
+      await send({ type: 'allocate', rows: [allocation(selected.state, p, Number(data.get('direct')), Number(data.get('other')))] })
+    }}>
+      <p>Of {p.amount} {i.unit}, how many went straight upstairs? The rest go into stock.</p>
+      <NumberField name="direct" label={`For request (${requestFor(selected.state, i)?.amount ?? 0} open)`} initial={0}
+        max={Math.min(p.amount, requestFor(selected.state, i)?.amount ?? 0)} />
+      <NumberField name="other" label="Other apartment use" max={p.amount} initial={0} />
+      <button className="primary">Confirm split</button>
+    </Dialog>}
+  </section>
+}
+
+export function Shopping({ s, send, query }: Props & { query: string }) {
+  const [store, setStore] = useState('')
+  const [cart, setCart] = useState<Line[]>(() => JSON.parse(localStorage.getItem('cart') ?? '[]'))
+  const [modal, setModal] = useState('')
+  const [message, setMessage] = useState('')
+  const [gaps, setGaps] = useState<Record<string, number>>(() => JSON.parse(sessionStorage.getItem('gaps') ?? '{}'))
+  function update(lines: Line[]) {
+    localStorage.setItem('cart', JSON.stringify(lines))
+    setCart(lines)
+  }
+  function saveGaps(next: Record<string, number>) {
+    sessionStorage.setItem('gaps', JSON.stringify(next))
+    setGaps(next)
+  }
+  useEffect(() => {
+    const remaining = Object.fromEntries(Object.entries(gaps).filter(([id, goal]) => {
+      const i = s.items.find(i => i.id === id)
+      return i && (plan(s, i).reserve ?? goal) < goal
+    }))
+    if (Object.keys(remaining).length !== Object.keys(gaps).length) saveGaps(remaining)
+  }, [s, gaps])
+  const stores = [...new Set(s.items.flatMap(i => i.options.map(o => o.store)))]
+  const items = s.items.filter(i => matches(i, query) && (!store || i.options.some(o => o.store === store)))
+  const nameOf = (l: Line) => s.items.find(i => i.id === l.item)?.name ?? s.extras.find(e => e.id === l.extra)?.name ?? 'Removed entry'
+  function product(i: Item) {
+    const { pack, packs, reserve, requested, pending } = plan(s, i, store)
+    const inCart = cart.find(l => l.item === i.id)
+    const gap = reserve === null || !gaps[i.id] ? 0 : Math.max(0, gaps[i.id] - reserve)
+    const amount = Math.max(packs, Math.ceil(gap / pack.size))
+    return <article className="line" key={i.id}>
+      <Picture i={i} />
+      <div className="grow"><h3>{i.name}</h3>
+        <small>{stock(i)} · {requested} requested · {pending} bought</small>
+        <small>Counted {date(i.verified)} · Reorder at {i.threshold}, target {i.target}</small>
+        <p>{reserve === null ? 'Verify before buying.' :
+          `Reserve ${reserve}${amount ? ` → ${reserve + amount * pack.size} after ${amount} × ${pack.size}` : ' · above reorder point'}`}</p>
+        <small>{pack.store} · {units(i, pack.size)} per pack</small>
+        {gap > 0 && <button onClick={() => saveGaps({ ...gaps, [i.id]: 0 })}>Still {gap} short · mark sufficient</button>}
+        {i.url && <a target="_blank" rel="noreferrer" href={i.url}>Retailer page</a>}
+        {i.costco && <button onClick={() => navigator.clipboard.writeText(i.costco).then(() => setMessage('Copied item number.'), e => setMessage(String(e)))}>
+          <Copy size={15} /> Costco #{i.costco}</button>}
+      </div>
+      <button className={inCart ? '' : 'primary'} onClick={() => inCart ? setModal('cart') :
+        update([...cart, { item: i.id, extra: null, store: pack.store, packs: amount || 1, size: pack.size }])}>
+        {inCart ? <><Check size={16} /> In cart</> : `Add ${amount || 1} × ${pack.size}`}</button>
+    </article>
+  }
+  return <>
+    <div className="toolbar">
+      <select aria-label="Store" value={store} onChange={e => setStore(e.target.value)}>
+        <option value="">Preferred stores</option>{stores.map(x => <option key={x}>{x}</option>)}
+      </select>
+      <button onClick={() => setModal('extra')}>Add one-off</button>
+      <button className="primary" onClick={() => setModal('cart')}><ShoppingCart size={18} /> Cart ({cart.length})</button>
+    </div>
+    {message && <p role="status">{message}</p>}
+    {s.extras.map(e => <div className="line" key={e.id}><strong className="grow">{e.name}</strong>
+      <button disabled={cart.some(l => l.extra === e.id)} onClick={() => send({ type: 'remove', extra: e.id }).catch(e => setMessage(String(e)))}>Remove</button>
+      <button disabled={cart.some(l => l.extra === e.id)}
+        onClick={() => update([...cart, { extra: e.id, item: null, packs: 1, size: 1, store: store || 'Other' }])}>Add to cart</button>
+    </div>)}
+    {['Needed', 'Restock', 'Finish this trip', 'Check count', 'Have enough'].map(group => {
+      const list = items.filter(i => {
+        const { group: category, reserve } = plan(s, i)
+        return (category === 'Have enough' && reserve !== null && gaps[i.id] > reserve ? 'Finish this trip' : category) === group
+      })
+      if (!list.length) return null
+      return <section key={group}><h2>{group} <small>{list.length}</small></h2>{list.map(product)}</section>
+    })}
+    {modal === 'extra' && <Dialog title="One-off purchase" close={() => setModal('')}
+      submit={data => send({ type: 'extra', name: value(data, 'name') })}>
+      <label>What to buy<input name="name" required /></label><button className="primary">Add to list</button>
+    </Dialog>}
+    {modal === 'cart' && <Dialog title="Review cart" close={() => setModal('')} submit={async data => {
+      const lines = cart.map((l, n) => ({ ...l, store: value(data, `store${n}`),
+        packs: Number(data.get(`packs${n}`)), size: Number(data.get(`size${n}`)) }))
+      const next = { ...gaps }
+      for (const l of lines) {
+        const i = s.items.find(i => i.id === l.item)
+        if (!i) continue
+        const { reserve, packs } = plan(s, i)
+        if (reserve !== null && packs && reserve + l.size * l.packs < i.target) next[i.id] = i.target
+      }
+      await send({ type: 'buy', lines })
+      update([])
+      saveGaps(next)
+    }}>
+      <small>Only confirm what you actually bought. Adjust the store and pack size for substitutions.</small>
+      {cart.map((l, n) => <section key={l.item ?? l.extra}>
+        <div className="row"><strong>{nameOf(l)}</strong><button type="button" onClick={() => update(cart.filter(x => x !== l))}>Remove</button></div>
+        <label>Store<input name={`store${n}`} required defaultValue={l.store} /></label>
+        <div className="columns"><NumberField name={`packs${n}`} label="Packs" min={1} initial={l.packs} />
+          <NumberField name={`size${n}`} label="Units per pack" min={1} initial={l.size} /></div>
+      </section>)}
+      {cart.length ? <button className="primary">Confirm checkout</button> : <p>Your cart is empty.</p>}
+    </Dialog>}
+  </>
+}

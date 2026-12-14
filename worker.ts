@@ -1,0 +1,107 @@
+import { z } from 'zod'
+import { allowed, apply, command, Conflict, type Device, type State } from './src/model'
+
+interface Env { DB: D1Database; PHOTOS: R2Bucket; LOCAL_DEMO?: string }
+const json = (body: unknown, status = 200, headers = {}) =>
+  Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
+const problem = (error: string, status = 400) => json({ error }, status)
+async function digest(token: string) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
+}
+async function read(db: D1Database) {
+  const row = await db.prepare('SELECT revision, data FROM household WHERE id=1')
+    .first<{ revision: number; data: string }>()
+  if (!row) throw new Error('Apply the local D1 migration first.')
+  return { revision: row.revision, state: JSON.parse(row.data) as State }
+}
+async function route(req: Request, env: Env) {
+  const url = new URL(req.url)
+  const path = url.pathname.slice(5)
+  const db = env.DB
+  const post = req.method === 'POST'
+  if (post && req.headers.get('Origin') !== url.origin) return problem('Same-origin requests only.', 403)
+  const local = env.LOCAL_DEMO === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname)
+  if (post && path === 'join') {
+    const { code } = z.object({ code: z.string().max(100) }).parse(await req.json())
+    const token = crypto.randomUUID()
+    const secret = await digest(token)
+    const result = !code && local
+      ? await db.prepare(`INSERT INTO devices SELECT ?, 'Local owner', 'member', ?, NULL
+          WHERE NOT EXISTS (SELECT 1 FROM devices)`).bind(crypto.randomUUID(), secret).run()
+      : await db.prepare('UPDATE devices SET secret=?, expires=NULL WHERE secret=? AND expires>?')
+          .bind(secret, await digest(code), Date.now()).run()
+    if (!result.meta.changes) return problem('Use a new invitation from an enrolled member.', 403)
+    return json({}, 200, { 'Set-Cookie': `stockroom=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}` })
+  }
+  const cookie = req.headers.get('Cookie')?.match(/(?:^|;\s*)stockroom=([^;]+)/)?.[1]
+  const device = cookie && await db.prepare('SELECT id,name,role FROM devices WHERE secret=? AND expires IS NULL')
+    .bind(await digest(cookie)).first<Device>()
+  if (!device) {
+    const bootstrap = local && !await db.prepare('SELECT id FROM devices LIMIT 1').first()
+    return json({ error: 'Enrollment required.', bootstrap }, 401)
+  }
+  if (!post && path === 'state') return json({ ...await read(db), device })
+  if (!post && /^photos\/[a-f0-9-]{36}$/.test(path)) {
+    const photo = await env.PHOTOS.get(path)
+    if (!photo) return problem('Missing photo.', 404)
+    return new Response(photo.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
+  }
+  if (post && path === 'actions') {
+    const cmd = command.parse(await req.json())
+    if (!allowed(device.role, cmd.action)) return problem('Members only.', 403)
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const snapshot = await read(db)
+      const seen = await db.prepare('SELECT device,action FROM events WHERE id=?').bind(cmd.id)
+        .first<{ device: string; action: string }>()
+      const action = JSON.stringify(cmd.action)
+      if (seen) return seen.device === device.id && seen.action === action
+        ? json({ ...await read(db), device }) : problem('Action ID already in use.', 409)
+      const now = Date.now()
+      const state = apply(snapshot.state, cmd, device, now)
+      const revision = snapshot.revision + 1
+      const result = await db.prepare(`INSERT INTO events (id,device,created,action,revision,result)
+        SELECT ?,?,?,?,?,? WHERE (SELECT revision FROM household WHERE id=1)=?
+        AND EXISTS (SELECT 1 FROM devices WHERE id=?)`)
+        .bind(cmd.id, device.id, now, action, revision, JSON.stringify(state), snapshot.revision, device.id).run()
+      if (result.meta.changes) return json({ state, revision, device })
+    }
+    return problem('Busy. Retrying shortly.', 503)
+  }
+  if (device.role !== 'member') return problem('Members only.', 403)
+  if (post && path === 'photos') {
+    if (Number(req.headers.get('Content-Length') ?? Infinity) > 2_000_000) return problem('Photo too large.')
+    const bytes = new Uint8Array(await req.arrayBuffer())
+    if (bytes[0] !== 255 || bytes[1] !== 216) return problem('Expected JPEG photo.')
+    const id = crypto.randomUUID()
+    await env.PHOTOS.put('photos/' + id, bytes)
+    return json({ id })
+  }
+  if (!post && path === 'devices') return json((await db.prepare('SELECT id,name,role,expires FROM devices').all()).results)
+  if (post && path === 'invite') {
+    const data = z.object({ name: z.string().trim().min(1).max(60), role: z.enum(['member', 'display']) }).parse(await req.json())
+    const code = crypto.randomUUID()
+    await db.prepare('INSERT INTO devices VALUES (?,?,?,?,?)')
+      .bind(crypto.randomUUID(), data.name, data.role, await digest(code), Date.now() + 900_000).run()
+    return json({ code })
+  }
+  if (post && path === 'revoke') {
+    const { id } = z.object({ id: z.string().uuid() }).parse(await req.json())
+    if (id === device.id) return problem('Cannot revoke this browser.')
+    await db.prepare('DELETE FROM devices WHERE id=?').bind(id).run()
+    return json({})
+  }
+  return problem('Unknown endpoint.', 404)
+}
+export default {
+  async fetch(req: Request, env: Env) {
+    try { return await route(req, env) }
+    catch (e) {
+      if (e instanceof Conflict) return problem(e.message, 409)
+      if (e instanceof z.ZodError) return problem(e.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; '))
+      if (e instanceof SyntaxError) return problem('Malformed JSON.')
+      console.error(e)
+      return problem('Storage error. Retry shortly.', 500)
+    }
+  },
+}
