@@ -20,7 +20,7 @@ export function totalUnits(levels: Level[], amounts: string[]) {
   if (total > 1_000_000) throw new Error('Count exceeds 1,000,000 units.')
   return total
 }
-export const categories = ['Pantry', 'Drinks', 'Household', 'Personal care', 'Other'] as const
+export const categories = ['Pantry', 'Refrigerator', 'Freezer', 'Drinks', 'Household', 'Personal care', 'Other'] as const
 const item = z.object({
   id, name: text, unit: text, aliases: note, photo: id.nullable(),
   category: z.enum(categories).optional(), spec: note.optional(), unfinished: z.boolean().optional(),

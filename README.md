@@ -38,6 +38,8 @@ Use **Add item** to enter a Costco URL or item number, choose a photo, or read a
 
 Define units from smallest to largest, entering how many of the previous unit each contains. Choose which units to request and buy. **Initial inventory** (**Count** on phones) shows only uncounted items. With six rolls per pack and five packs per case, enter one full case, two additional packs and three loose rolls for 45 rolls. **Count zero** records an empty shelf; **Skip** leaves the count unknown.
 
+Choose **Refrigerator** or **Freezer** in an item's category to separate cold storage from pantry goods. Changing categories does not change counts or shopping rules.
+
 Leave **Reorder at** and **Target** blank to disable automatic suggestions. Those items appear in Shopping when requested or searched for. To hide an item without losing its photo or count, open its pencil and choose **Archive item**. Resolve requests and put away purchases first. Use **Archived** at the end of the shelf filters to restore it, even after Undo expires.
 
 ## Offline use and recovery
