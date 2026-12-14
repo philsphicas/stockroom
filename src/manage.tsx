@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Camera, ScanBarcode } from 'lucide-react'
-import { type Device, type Item, type State } from './model'
+import { Camera, ScanBarcode, X } from 'lucide-react'
+import { categories, factor, type Device, type Item, type State } from './model'
+import { CountFields, formTotal, packaging } from './counting'
 import { api } from './sync'
-import { date, Dialog, NumberField, stock, value, type Props } from './ui'
+import { date, Dialog, NumberField, Picture, quantity, stock, value, type Props } from './ui'
 
 async function photo(file: File) {
   const bitmap = await createImageBitmap(file)
@@ -14,23 +15,58 @@ async function photo(file: File) {
   bitmap.close()
   const jpeg = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(b => b ? resolve(b) : reject(new Error('Cannot convert photo.')), 'image/jpeg', .84))
-  return (await api<{ id: string }>('photos', jpeg)).id
+  if (jpeg.size > 512000) throw new Error('Use a smaller image (compressed photo limit: 500 KB).')
+  return jpeg
 }
-export function CountFields({ size }: { size: number }) {
-  return <div className="columns">
-    <NumberField name="full" label={`Full packs (×${size})`} optional />
-    <NumberField name="loose" label="Loose units" optional />
-  </div>
+const unitNames = ['bag','bar','bottle','box','bundle','can','carton','case','item','jar','jug','pack','pod','refill','roll','sleeve','sponge','tin']
+export function costcoLink(input: string) {
+  if (/^\d{1,30}$/.test(input)) return { costco: input, url: `https://www.costco.com/s?keyword=${input}` }
+  if (!input) return { costco: '', url: '' }
+  const url = new URL(input)
+  if (url.protocol !== 'https:' || !/(^|\.)costco\.com$/.test(url.hostname) || url.username || url.password)
+    throw new Error('Enter a Costco item number or HTTPS Costco product link.')
+  return { costco: '', url: url.href }
 }
-export function total(data: FormData, size: number) {
-  const full = value(data, 'full'), loose = value(data, 'loose')
-  return full || loose ? Number(full) * size + Number(loose) : null
-}
-export function ItemForm({ i, close, send, s }: Props & { i?: Item; close: () => void }) {
-  const [options, setOptions] = useState(i?.options ?? [{ store: '', size: 1 }])
+export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close: () => void; count: () => void }) {
+  const [options, setOptions] = useState(i?.options ?? [{ store: 'Costco', size: 1 }])
+  const [pack, setPack] = useState(i ? packaging(i) : { levels: [{ name: 'item', per: 1 }], pick: 0, buy: 0 })
+  const { levels, pick, buy } = pack
+  const [lookup, setLookup] = useState('')
+  const [name, setName] = useState(i?.name ?? '')
+  const [url, setUrl] = useState(i?.url ?? '')
+  const [costco, setCostco] = useState(i?.costco ?? '')
+  const [picture, setPicture] = useState<File>()
+  const [preview, setPreview] = useState('')
+  useEffect(() => {
+    if (!picture) return
+    const src = URL.createObjectURL(picture)
+    setPreview(src)
+    return () => URL.revokeObjectURL(src)
+  }, [picture])
   const [upc, setUpc] = useState(i?.upc ?? '')
   const [status, setStatus] = useState('')
-  const match = s.items.find(other => upc && other.id !== i?.id && other.upc === upc)
+  const match = s.items.find(other => other.id !== i?.id && ((upc && other.upc === upc) ||
+    (costco && other.costco === costco) || (url && other.url.split('?')[0] === url.split('?')[0] && !url.includes('/s?'))))
+  function identify() {
+    try {
+      const ref = costcoLink(lookup.trim())
+      const found = s.items.find(x => (ref.costco && x.costco === ref.costco) ||
+        (ref.url && !ref.costco && x.url.split('?')[0] === ref.url.split('?')[0]))
+      setCostco(found?.costco ?? ref.costco)
+      setUrl(found?.url ?? ref.url)
+      setStatus(found ? `Already on shelves: ${found.name} · ${found.spec ?? ''}` :
+        'Link saved for review. Add a photo or name and check the package details. Product page IDs are not item numbers.')
+    } catch (e) { setStatus(String(e)) }
+  }
+  function change(j: number, patch: Partial<{ name: string; per: number }>) {
+    setPack({ ...pack, levels: levels.map((l, k) => k === j ? { ...l, ...patch } : l) })
+  }
+  function remove(j: number) {
+    const adjust = (n: number) => n === j ? 0 : n > j ? n - 1 : n
+    const next = levels.filter((_, k) => k !== j)
+    if (next[j]) next[j] = { ...next[j], per: next[j].per * levels[j].per }
+    setPack({ levels: next, pick: adjust(pick), buy: adjust(buy) })
+  }
   async function scan(file: File) {
     const url = URL.createObjectURL(file)
     setStatus('Reading barcode…')
@@ -44,20 +80,58 @@ export function ItemForm({ i, close, send, s }: Props & { i?: Item; close: () =>
     finally { URL.revokeObjectURL(url) }
   }
   return <Dialog title={i ? 'Edit item' : 'New item'} close={close} submit={async data => {
-    const file = data.get('photo')
-    const picture = file instanceof File && file.size ? await photo(file) : i?.photo ?? null
-    await send({ type: 'save', previous: i?.version ?? null, initial: total(data, options[0].size), item: {
-      id: i?.id ?? crypto.randomUUID(), name: value(data, 'name'), unit: value(data, 'unit'),
-      aliases: value(data, 'aliases'), photo: picture, upc, outer: data.has('outer'),
-      costco: value(data, 'costco'), url: value(data, 'url'), options,
-      usual: Number(data.get('usual')), threshold: Number(data.get('threshold')), target: Number(data.get('target')),
-    } })
+    const jpeg = picture && await photo(picture)
+    const link = !url && !costco && lookup ? costcoLink(lookup.trim()) : { costco, url }
+    const title = name.trim() || (link.costco ? `Costco #${link.costco}` : upc ? `UPC ${upc}` : 'Unidentified item')
+    if (!name.trim() && !jpeg && !link.url && !link.costco && !upc) throw new Error('Add a name, photo, code or product link.')
+    if (!levels.every(l => l.name.trim()) || new Set(levels.map(l => l.name.trim().toLowerCase())).size !== levels.length)
+      throw new Error('Choose a different name for each unit.')
+    const category = categories.find(c => c === data.get('category'))
+    await send({ type: 'save', previous: i?.version ?? null, initial: i ? null : formTotal(data, levels), item: {
+      id: i?.id ?? crypto.randomUUID(), name: title, unit: levels[0].name, packaging: pack,
+      category, spec: value(data, 'spec'), unfinished: !name.trim() || data.has('unfinished'),
+      aliases: value(data, 'aliases'), photo: jpeg ? crypto.randomUUID() : i?.photo ?? null, upc, outer: data.has('outer'),
+      ...link, options: [{ store: options[0].store, size: factor(levels, buy) }, ...options.slice(1)],
+      usual: Number(data.get('usual')) * factor(levels, pick), threshold: Number(data.get('threshold')), target: Number(data.get('target')),
+    } }, jpeg)
   }}>
-    <label>Item name<input name="name" required defaultValue={i?.name} /></label>
+    {i && <div className="buy"><div className="row"><Picture i={i} /><div><h3>{i.name}</h3><p>{i.spec}</p></div><button type="button" onClick={count}>Count</button></div></div>}
+    {!i && <div className="row"><label>Costco URL or item number<input value={lookup} onChange={e => setLookup(e.target.value)} /></label>
+      <button type="button" onClick={identify}>Use link or number</button></div>}
+    <label><Camera size={17} /> Product photo<input name="photo" type="file" accept="image/*" onChange={e => setPicture(e.target.files?.[0])} /></label>
+    {preview && picture && <img className="product" src={preview} alt="New product" />}
+    <label><ScanBarcode size={18} /> Scan barcode photo<input type="file" accept="image/*" capture="environment"
+      onChange={e => { if (e.target.files?.[0]) void scan(e.target.files[0]) }} /></label>
+    {status && <p role="status">{status}</p>}
+    {match && <label><input type="checkbox" required /> Matches {match.name}. Save separately anyway.</label>}
+    <label>Item name<input name="name" value={name} onChange={e => setName(e.target.value)} placeholder="Optional with a photo or code" /></label>
+    <label>Variety and package details<input name="spec" defaultValue={i?.spec} /></label>
+    <label><input type="checkbox" name="unfinished" defaultChecked={i?.unfinished} /> Finish details later</label>
+    <label>Category<select name="category" defaultValue={i?.category ?? 'Other'}>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
     <label>Other names<input name="aliases" defaultValue={i?.aliases} /></label>
-    <div className="columns">
-      <label>Unit (e.g. rolls)<input name="unit" required defaultValue={i?.unit} /></label>
-      <NumberField name="usual" label="Usual request" min={1} initial={i?.usual ?? 1} />
+    <div className="package">
+      {levels.map((l, j) => <div className="level" key={j}>
+        <label>{j ? 'Larger unit' : 'Count in'}<select value={unitNames.includes(l.name) ? l.name : '*'}
+          onChange={e => change(j, { name: e.target.value === '*' ? '' : e.target.value })}>
+          {unitNames.map(n => <option key={n}>{n}</option>)}<option value="*">Custom…</option></select></label>
+        {!!j && <>
+          <label>Contains ({quantity(levels[j-1].name, 2).slice(2)})<input type="number" min="1" inputMode="numeric" required value={l.per || ''}
+            onChange={e => change(j, { per: Number(e.target.value) })} /></label>
+          <button type="button" className="plain" aria-label={`Remove ${l.name || 'unit'}`} onClick={() => remove(j)}><X /></button>
+        </>}
+        {!unitNames.includes(l.name) && <label className="custom">Unit name (singular)<input required maxLength={32} value={l.name}
+          onChange={e => change(j, { name: e.target.value })} /></label>}
+      </div>)}
+      <div className="summary">
+        <button className="plain" type="button" disabled={levels.length >= 10} onClick={() => setPack({ ...pack,
+          levels: [...levels, { name: ['pack','case','bundle'].find(n => !levels.some(l => l.name === n)) ?? '', per: 1 }] })}>+ Add larger unit</button>
+        <output>{levels.length > 1 && `1 ${levels.at(-1)!.name} = ${quantity(levels[0].name, factor(levels, levels.length-1))}`}</output>
+      </div>
+      <div className="row defaults">{(['pick','buy'] as const).map(key => <label key={key}>Usually {key === 'pick' ? 'request' : 'buy'}
+        <select value={pack[key]} onChange={e => setPack({ ...pack, [key]: Number(e.target.value) })}>
+          {levels.map((l, j) => <option key={j} value={j}>{l.name}</option>)}
+        </select></label>)}</div>
+      <NumberField name="usual" label={`Usual quantity (${levels[pick].name})`} min={1} initial={i ? i.usual / factor(packaging(i).levels, packaging(i).pick) : 1} />
     </div>
     <div className="columns">
       <NumberField name="threshold" label="Reorder at" initial={i?.threshold ?? 0} />
@@ -66,24 +140,19 @@ export function ItemForm({ i, close, send, s }: Props & { i?: Item; close: () =>
     {options.map((o, n) => <div className="columns" key={n}>
       <label>{n ? 'Alternate' : 'Preferred'} store<input required value={o.store}
         onChange={e => setOptions(options.map((x, j) => j === n ? { ...x, store: e.target.value } : x))} /></label>
-      <label>Units per pack<input required min="1" type="number" inputMode="numeric" value={o.size || ''}
-        onChange={e => setOptions(options.map((x, j) => j === n ? { ...x, size: Number(e.target.value) } : x))} /></label>
+      {n > 0 && <label>Units per pack<input required min="1" type="number" inputMode="numeric" value={o.size || ''}
+        onChange={e => setOptions(options.map((x, j) => j === n ? { ...x, size: Number(e.target.value) } : x))} /></label>}
       {n > 0 && <button type="button" onClick={() => setOptions(options.filter((_, j) => j !== n))}>Remove</button>}
     </div>)}
     {options.length < 10 && <button type="button" onClick={() => setOptions([...options, { store: '', size: 1 }])}>Add alternate store</button>}
     {i ? <small>{stock(i)} · Counted {date(i.verified)} · Updated {date(i.updated)}</small> :
-      <><small>Leave both blank for an unknown count. Enter 0 for an empty shelf.</small><CountFields size={options[0].size} /></>}
-    <label><span><Camera size={17} /> Product photo</span><input name="photo" type="file" accept="image/*" /></label>
-    <details open={!!upc || !!i?.costco || !!i?.url}>
+      <><small>Leave blank for an unknown count. Enter 0 for an empty shelf.</small><CountFields levels={levels} /></>}
+    <details open={!!upc || !!costco || !!url}>
       <summary>Barcode & retailer details</summary>
-      <label><span><ScanBarcode size={18} /> Scan barcode photo</span><input type="file" accept="image/*" capture="environment"
-        onChange={e => { if (e.target.files?.[0]) void scan(e.target.files[0]) }} /></label>
-      {status && <p role="status">{status}</p>}
       <label>UPC / EAN<input inputMode="numeric" pattern="([0-9]{8}|[0-9]{12,14})" value={upc} onChange={e => setUpc(e.target.value)} /></label>
       <label><input type="checkbox" name="outer" defaultChecked={i?.outer} /> Code is for an outer case</label>
-      {match && <label><input type="checkbox" required /> Also used by {match.name}. Save separately anyway.</label>}
-      <label>Costco item number<input name="costco" inputMode="numeric" pattern="[0-9]*" defaultValue={i?.costco} /></label>
-      <label>Retailer link (HTTPS)<input name="url" type="url" pattern="https://.*" defaultValue={i?.url} /></label>
+      <label>Costco item number<input name="costco" inputMode="numeric" pattern="[0-9]*" value={costco} onChange={e => setCostco(e.target.value)} /></label>
+      <label>Retailer link (HTTPS)<input name="url" type="url" pattern="https://.*" value={url} onChange={e => setUrl(e.target.value)} /></label>
     </details>
     <button className="primary">Save item</button>
   </Dialog>
@@ -95,7 +164,9 @@ async function exportData(s: State) {
   for (const i of s.items) if (i.photo) {
     const result = await fetch('/api/photos/' + i.photo)
     if (!result.ok) throw new Error(`Could not export ${i.name} photo.`)
-    files[i.photo + '.jpg'] = new Uint8Array(await result.arrayBuffer())
+    const bytes = new Uint8Array(await result.arrayBuffer())
+    if (bytes[0] !== 255 || bytes[1] !== 216) throw new Error(`Invalid photo for ${i.name}. Reconnect and refresh before exporting.`)
+    files[i.photo + '.jpg'] = bytes
   }
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([new Uint8Array(zipSync(files))], { type: 'application/zip' }))

@@ -15,7 +15,7 @@ Open [http://127.0.0.1:8787](http://127.0.0.1:8787) in the browser you want to u
 
 For a separate populated layout trial, run `npm run trial` and open [http://127.0.0.1:8788](http://127.0.0.1:8788). Choose **Start local household** once. The trial uses a separate build, enrollment cookie and local storage under `.wrangler/trial`. It loads the sample only in a new database.
 
-The command builds the React app, applies local D1 migrations and runs the Worker, assets and private R2 bucket with Wrangler on loopback. No cloud account, remote resources or deployment are needed. Data persists in the ignored `.wrangler/` directory. Restart the command after frontend changes. Close other Stockroom tabs and reopen to activate a new offline build.
+The command builds the React app, applies local D1 migrations and runs the Worker and assets with Wrangler on loopback. Private JPEGs are stored separately in D1. A local R2 binding lets older previews read existing photos. No cloud account is needed. Data persists in the ignored `.wrangler/` directory. Restart the command after frontend changes. Close other Stockroom tabs and reopen to activate a new offline build.
 
 ### Add another browser
 
@@ -34,15 +34,23 @@ To start over without recording a pickup, choose **Cancel** beside one request o
 
 Projected reserve is physical units minus requests plus unallocated purchases. At or below the reorder point, suggestions round up to whole packs to reach the target. Alternate stores share the same stock. Partial top-ups above the reorder point are optional for the current shopping session. The cart is local to the browser; confirmed purchases are shared. Unknown or uncertain counts require verification rather than an automatic order. Count unknown stock before shelving new purchases, excluding the unshelved units.
 
-Use **Add item** to enter full packs and loose units, choose a photo, or read a barcode from a picture. Confirm the code and package size yourself. UPC/EAN and Costco numbers are independent strings. Product links and number copying are manual; there is no retailer or food catalog lookup.
+Use **Add item** to enter a Costco URL or item number, choose a photo, or read a barcode from a picture. The app checks for matches in the household, not an external catalog. Confirm the code and package size yourself. UPC/EAN and Costco numbers are independent strings. You can save a photo alone and finish the details later.
+
+Define units from smallest to largest, entering how many of the previous unit each contains. Choose which units to request and buy. **Initial inventory** (**Count** on phones) shows only uncounted items. With six rolls per pack and five packs per case, enter one full case, two additional packs and three loose rolls for 45 rolls. **Count zero** records an empty shelf; **Skip** leaves the count unknown.
 
 ## Offline use and recovery
 
-Wait for **Saved offline** and **0 pending** before disconnecting. The service worker caches the app and resized photos. IndexedDB stores the most recent household state and queued actions. The app retries on open, focus, reconnect and every 20 seconds while visible. Device enrollment, new photo uploads and access management need a connection. A disconnected device cannot see other shoppers' changes or be remotely wiped. Use trusted browser profiles and avoid private browsing for persistent use.
+Wait for **Saved offline** and **0 pending** before disconnecting. The service worker caches the app and resized photos. IndexedDB stores the most recent household state, queued actions and pending JPEGs. The app retries on open, focus, reconnect and every 20 seconds while visible. Device enrollment and access management need a connection. A disconnected device cannot see other shoppers' changes or be remotely wiped. Use trusted browser profiles and avoid private browsing for persistent use.
 
 Each action has a stable ID. D1 records the event and updates the household snapshot in one conditional SQLite statement. Retries return current state without applying the action twice. An offline retrieval still deducts units after cancellation but never closes a replacement request. Newer counts or insufficient stock leave a visible conflict. Review the original action, reconcile the physical count and any remaining request, then dismiss it. Do not clear browser data while changes are pending.
 
-**Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps reversal data for the latest 25 reversible changes. This single-household design is bounded by D1's row size. R2 does not automatically remove superseded photos.
+**Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps reversal data for the latest 25 reversible changes. This single-household design is bounded by D1's row size. Superseded photos are not automatically removed.
+
+## Private deployment
+
+Use a dedicated Worker and a new D1 database. Keep their configuration in ignored `.wrangler/production.json`, not the local `wrangler.jsonc`. Set `main` to `../worker.ts`, `assets.directory` to `../dist`, `assets.run_worker_first` to `["/api/*"]`, and use the local compatibility date. Bind the new database as `DB` with `migrations_dir` set to `../migrations`. Omit R2 and all local flags. Build with `npm run build`, apply `npx wrangler d1 migrations apply DB --remote --config .wrangler/production.json`, then run `npx wrangler deploy --config .wrangler/production.json`.
+
+For the first browser only, run `node scripts/invite-owner.mjs | pbcopy` on a trusted Mac signed into Wrangler. Paste into **One-time invitation code** on the deployed site and choose **Join household** within 15 minutes. Only the code digest is sent to D1. The command refuses to issue another code while an invitation is active or a browser is enrolled. Use **Household access** for subsequent browsers.
 
 ## Checks
 

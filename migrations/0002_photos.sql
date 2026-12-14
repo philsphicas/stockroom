@@ -1,0 +1,4 @@
+CREATE TABLE photos (
+  id TEXT PRIMARY KEY,
+  jpeg BLOB NOT NULL CHECK(length(jpeg) BETWEEN 4 AND 512000)
+);

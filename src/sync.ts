@@ -18,7 +18,7 @@ export async function api<T>(path: string, data?: unknown): Promise<T> {
   return response.json<T>()
 }
 type Snapshot = { device: Device; state: State; revision: number; synced: number }
-type Entry = { cmd: Command; device: string; time: number; error?: string }
+type Entry = { cmd: Command; device: string; time: number; error?: string; photo?: ArrayBuffer }
 interface Store extends DBSchema {
   snapshot: { key: string; value: Snapshot }
   queue: { key: number; value: Entry }
@@ -48,8 +48,14 @@ async function warm(state: State, online: boolean) {
   await navigator.serviceWorker.ready
   const photos = await caches.open('photos')
   const urls = new Set(state.items.filter(i => i.photo).map(i => '/api/photos/' + i.photo))
-  for (const url of urls) if (!await photos.match(url)) {
-    if (!online) return false
+  for (const url of urls) {
+    const cached = await photos.match(url)
+    if (cached?.headers.get('X-Stockroom-Photo') === 'jpeg') continue
+    if (cached && online) await photos.delete(url)
+    if (!online) {
+      if (!cached) return false
+      continue
+    }
     await photos.add(url)
   }
   return true
@@ -98,6 +104,9 @@ export function useSync() {
       for (const row of await entries()) {
         if (row.device !== latest.device.id || row.error) continue
         try {
+          if (row.photo && row.cmd.action.type === 'save') {
+            await api('photos?id=' + row.cmd.action.item.photo, new Blob([row.photo], { type: 'image/jpeg' }))
+          }
           latest = await api<Snapshot>('actions', row.cmd)
           await save(latest, row.key)
         } catch (e) {
@@ -141,12 +150,16 @@ export function useSync() {
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [])
-  async function send(action: Action) {
+  async function send(action: Action, photo?: Blob) {
     if (!snapshot) return
     const cmd = command.parse({ id: crypto.randomUUID(), action })
     const time = Date.now()
     apply(snapshot.state, cmd, snapshot.device, time)
-    await (await db).add('queue', { cmd, device: snapshot.device.id, time })
+    if (photo && cmd.action.type === 'save' && cmd.action.item.photo && window.caches) {
+      const cache = await caches.open('photos')
+      await cache.put('/api/photos/' + cmd.action.item.photo, new Response(photo, { headers: { 'X-Stockroom-Photo': 'jpeg' } }))
+    }
+    await (await db).add('queue', { cmd, device: snapshot.device.id, time, photo: await photo?.arrayBuffer() })
     await renderLocal()
     setRecent(cmd)
     void sync()

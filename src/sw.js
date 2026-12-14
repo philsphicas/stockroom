@@ -16,7 +16,10 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.open(cacheName).then(async cache =>
       await cache.match(url.pathname) || fetch(event.request)))
   } else if (url.pathname.startsWith('/api/photos/')) {
-    event.respondWith(caches.open('photos').then(async cache =>
-      await cache.match(event.request) || fetch(event.request)))
+    event.respondWith(caches.open('photos').then(async cache => {
+      const photo = await cache.match(event.request)
+      if (photo?.headers.get('X-Stockroom-Photo') === 'jpeg') return photo
+      return fetch(event.request)
+    }))
   }
 })

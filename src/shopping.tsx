@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, ShoppingCart } from 'lucide-react'
 import { plan, requestFor, type Item, type Line, type State } from './model'
-import { date, Dialog, matches, NumberField, Picture, stock, units, value, type Props } from './ui'
+import { date, Dialog, matches, NumberField, Picture, quantity, stock, units, value, type Props } from './ui'
 
 function allocation(s: State, p: State['purchases'][number], direct = 0, other = 0) {
   const i = s.items.find(i => i.id === p.item)!
@@ -61,23 +61,27 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
     const inCart = cart.find(l => l.item === i.id)
     const gap = reserve === null || !gaps[i.id] ? 0 : Math.max(0, gaps[i.id] - reserve)
     const amount = Math.max(packs, Math.ceil(gap / pack.size))
-    return <article className="line" key={i.id}>
+    const packageName = i.packaging && pack.store === i.options[0].store ? i.packaging.levels[i.packaging.buy].name : 'pack'
+    return <div className="buy" key={i.id}>
+      <div className="bar">
       <Picture i={i} />
       <div className="grow"><h3>{i.name}</h3>
+        <p>{i.spec}</p>
         <small>{stock(i)} · {requested} requested · {pending} bought</small>
         <small>Counted {date(i.verified)} · Reorder at {i.threshold}, target {i.target}</small>
         <p>{reserve === null ? 'Verify before buying.' :
           `Reserve ${reserve}${amount ? ` → ${reserve + amount * pack.size} after ${amount} × ${pack.size}` : ' · above reorder point'}`}</p>
-        <small>{pack.store} · {units(i, pack.size)} per pack</small>
+        <small>{pack.store} · {units(i, pack.size)} per {packageName}</small>
         {gap > 0 && <button onClick={() => saveGaps({ ...gaps, [i.id]: 0 })}>Still {gap} short · mark sufficient</button>}
-        {i.url && <a target="_blank" rel="noreferrer" href={i.url}>Retailer page</a>}
-        {i.costco && <button onClick={() => navigator.clipboard.writeText(i.costco).then(() => setMessage('Copied item number.'), e => setMessage(String(e)))}>
-          <Copy size={15} /> Costco #{i.costco}</button>}
+        {i.costco ? <><a target="_blank" rel="noreferrer" href={i.url || `https://www.costco.com/s?keyword=${i.costco}`}>Costco #{i.costco} ↗</a>
+          <button className="plain" aria-label="Copy item number" onClick={() => navigator.clipboard.writeText(i.costco).then(() => setMessage('Copied item number.'), e => setMessage(String(e)))}>
+          <Copy size={15} /></button></> : i.url && <a target="_blank" rel="noreferrer" href={i.url}>Retailer page</a>}
+      </div>
       </div>
       <button className={inCart ? '' : 'primary'} onClick={() => inCart ? setModal('cart') :
         update([...cart, { item: i.id, extra: null, store: pack.store, packs: amount || 1, size: pack.size }])}>
-        {inCart ? <><Check size={16} /> In cart</> : `Add ${amount || 1} × ${pack.size}`}</button>
-    </article>
+        {inCart ? <><Check size={16} /> In cart</> : i.packaging ? `Add ${quantity(packageName, amount || 1)}` : `Add ${amount || 1} × ${pack.size}`}</button>
+    </div>
   }
   return <>
     <div className="toolbar">

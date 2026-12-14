@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { allowed, apply, command, Conflict, type Device, type State } from './src/model'
 
-interface Env { DB: D1Database; PHOTOS: R2Bucket; LOCAL_DEMO?: string; LAYOUT_TRIAL?: string }
+interface Env { DB: D1Database; PHOTOS?: R2Bucket; LOCAL_DEMO?: string; LAYOUT_TRIAL?: string; PHOTO_PREVIEW?: string }
 const json = (body: unknown, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
 const problem = (error: string, status = 400) => json({ error }, status)
@@ -24,7 +24,7 @@ async function route(req: Request, env: Env) {
   const local = env.LOCAL_DEMO === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname)
   // Cookies are shared across ports, unlike IndexedDB and service workers.
   const trial = local && env.LAYOUT_TRIAL === 'true'
-  const cookieName = trial ? 'stockroom_trial' : 'stockroom'
+  const cookieName = trial ? 'stockroom_trial' : local && env.PHOTO_PREVIEW === 'true' ? 'stockroom_photos' : 'stockroom'
   if (post && path === 'join') {
     const { code } = z.object({ code: z.string().max(100) }).parse(await req.json())
     const token = crypto.randomUUID()
@@ -58,13 +58,15 @@ async function route(req: Request, env: Env) {
     return json({ ...snapshot, device })
   }
   if (!post && /^photos\/[a-f0-9-]{36}$/.test(path)) {
-    const photo = await env.PHOTOS.get(path)
-    if (!photo) return problem('Missing photo.', 404)
-    return new Response(photo.body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
+    const legacy = await env.PHOTOS?.get(path)
+    const jpeg = !legacy && await db.prepare('SELECT jpeg FROM photos WHERE id=?').bind(path.slice(7)).first<number[]>('jpeg')
+    const body = legacy?.body ?? (jpeg && new Uint8Array(jpeg))
+    if (!body) return problem('Missing photo.', 404)
+    return new Response(body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Stockroom-Photo': 'jpeg' } })
   }
   if (post && path === 'actions') {
     const cmd = command.parse(await req.json())
-    if (!allowed(device.role, cmd.action)) return problem('Members only.', 403)
+    if (!allowed(device.role, cmd.action) || (!local && cmd.action.type === 'demo')) return problem('Action unavailable.', 403)
     for (let attempt = 0; attempt < 5; attempt++) {
       const snapshot = await read(db)
       const seen = await db.prepare('SELECT device,action FROM events WHERE id=?').bind(cmd.id)
@@ -85,11 +87,12 @@ async function route(req: Request, env: Env) {
   }
   if (device.role !== 'member') return problem('Members only.', 403)
   if (post && path === 'photos') {
-    if (Number(req.headers.get('Content-Length') ?? Infinity) > 2_000_000) return problem('Photo too large.')
+    if (Number(req.headers.get('Content-Length') ?? Infinity) > 512000) return problem('Photo too large.')
     const bytes = new Uint8Array(await req.arrayBuffer())
-    if (bytes[0] !== 255 || bytes[1] !== 216) return problem('Expected JPEG photo.')
-    const id = crypto.randomUUID()
-    await env.PHOTOS.put('photos/' + id, bytes)
+    if (bytes.length > 512000 || bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217)
+      return problem('Expected a compressed JPEG photo.')
+    const id = z.string().uuid().parse(url.searchParams.get('id') ?? crypto.randomUUID())
+    await db.prepare('INSERT OR IGNORE INTO photos (id,jpeg) VALUES (?,?)').bind(id, bytes.buffer).run()
     return json({ id })
   }
   if (!post && path === 'devices') return json((await db.prepare('SELECT id,name,role,expires FROM devices').all()).results)

@@ -6,12 +6,37 @@ const note = z.string().trim().max(400)
 const count = z.number().int().min(0).max(1_000_000)
 const qty = count.min(1)
 const option = z.object({ store: text, size: qty })
+const level = z.object({ name: text.max(32), per: qty })
+export type Level = z.infer<typeof level>
+export function factor(levels: Level[], index: number) {
+  return levels.slice(0, index + 1).reduce((n, l) => n * l.per, 1)
+}
+export function totalUnits(levels: Level[], amounts: string[]) {
+  if (!amounts.some(a => a.trim())) return null
+  const values = amounts.map(Number)
+  if (values.length !== levels.length || values.some(n => !Number.isSafeInteger(n) || n < 0))
+    throw new Error('Enter whole, nonnegative counts.')
+  const total = values.reduce((sum, n, j) => sum + n * factor(levels, j), 0)
+  if (total > 1_000_000) throw new Error('Count exceeds 1,000,000 units.')
+  return total
+}
+export const categories = ['Pantry', 'Drinks', 'Household', 'Personal care', 'Other'] as const
 const item = z.object({
   id, name: text, unit: text, aliases: note, photo: id.nullable(),
+  category: z.enum(categories).optional(), spec: note.optional(), unfinished: z.boolean().optional(),
+  packaging: z.object({ levels: z.array(level).min(1).max(10), pick: count, buy: count }).optional(),
   upc: z.string().regex(/^(?:\d{8}|\d{12,14})?$/), costco: z.string().regex(/^\d{0,30}$/),
   outer: z.boolean(), url: z.union([z.literal(''), z.string().url().max(500).regex(/^https:\/\//)]),
   usual: qty, threshold: count, target: qty, options: z.array(option).min(1).max(10),
 }).refine(i => i.target > i.threshold, 'Target must exceed reorder point')
+  .refine(i => {
+    if (!i.packaging) return true
+    const { levels, pick, buy } = i.packaging
+    return levels[0].name === i.unit && levels[0].per === 1 && pick < levels.length && buy < levels.length &&
+      new Set(levels.map(l => l.name.toLowerCase())).size === levels.length &&
+      factor(levels, levels.length - 1) <= 1_000_000 && i.usual % factor(levels, pick) === 0 &&
+      i.options[0].size === factor(levels, buy)
+  }, 'Check unit names, sizes and default packages.')
   .refine(i => new Set(i.options.map(o => o.store.toLowerCase())).size === i.options.length, 'Duplicate store')
 const allocation = z.object({ purchase: id, counted: id.nullable(), direct: count, other: count, request: id.nullable() })
 const line = z.object({ item: id.nullable(), extra: id.nullable(), store: text, size: qty, packs: qty })

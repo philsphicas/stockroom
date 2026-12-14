@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, ClipboardList, Pencil, Plus, RefreshCw, Search, Settings, ShoppingBasket, Undo2, Warehouse, X } from 'lucide-react'
-import { requestFor, type Action, type Command, type Item, type Need, type State } from './model'
+import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings, ShoppingBasket, Undo2, Warehouse, X } from 'lucide-react'
+import { categories, plan, requestFor, type Action, type Command, type Item, type Need, type State } from './model'
 import { api, useSync } from './sync'
-import { Access, CountFields, ItemForm, total } from './manage'
+import { Access, ItemForm } from './manage'
+import { CountFields, formTotal, Inventory, packaging } from './counting'
 import { PutAway, Shopping } from './shopping'
-import { date, Dialog, matches, NumberField, Picture, stock, units, value } from './ui'
+import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
 import './style.css'
 
-const compact = matchMedia('(max-width: 720px)')
+const compact = matchMedia('(max-width: 1000px)')
 function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
@@ -21,10 +22,10 @@ function Sheet({ title, close, children }: { title: string; close: () => void; c
     }
   }, [])
   return <dialog ref={ref} className="sheet" aria-label={title} onCancel={close}>
-    <div className="row sheet-title"><h2>{title}</h2>
-      <button className="icon" aria-label={`Close ${title}`} onClick={close}><X /></button>
+    <div className="bar dialogHead"><h2>{title}</h2>
+      <button className="plain" aria-label={`Close ${title}`} onClick={close}><X /></button>
     </div>
-    {children}
+    <div className="pad">{children}</div>
   </dialog>
 }
 type Modal = { kind: 'item' | 'count' | 'take' | 'missing' | 'request' | 'access' | 'pending'; i?: Item; r?: Need }
@@ -64,7 +65,7 @@ function App() {
   const [shopQuery, searchShop] = useState('')
   const [query, search] = useState('')
   const [modal, open] = useState<Modal>()
-  const [filter, setFilter] = useState('All')
+  const [filter, setFilter] = useState('All items')
   const bar = useRef<HTMLInputElement>(null)
   const close = () => open(undefined)
   function show(hash: string) {
@@ -106,7 +107,9 @@ function App() {
   const { device, state: s } = snapshot
   const display = device.role === 'display'
   const shopping = !display && sheet === '#shopping'
+  const counting = !display && sheet === '#count'
   const showRequests = small && sheet === '#bring'
+  const overlay = shopping || counting || showRequests
   const action = (a: Action) => send(a).catch(report)
   const undo = [...s.undo].reverse().find(u => u.device === device.id)
   const message = recent && undo?.event === recent.id && receipt(s, recent)
@@ -122,56 +125,63 @@ function App() {
   function requests() {
     const rows = s.requests.map(r => ({ r, i: s.items.find(i => i.id === r.item) }))
     return <>
-      {small && <div className="row">{clear}</div>}
+      <div className="tripHead"><div className="bar"><h2>Next pickup</h2><ShoppingBasket size={28} /></div>
+        <p>Tap a picture to request an item. Stock changes only when you bring it home.</p></div>
       {!shopping && putAway}
-      {!rows.length && <p className="empty">Tap an item to add it to your next trip.</p>}
+      {!rows.length && <div className="empty"><h3>No requests yet</h3><p>Choose an item from the shelves to start your pickup.</p></div>}
       {[false, true].map(unavailable => {
         const group = rows.filter(({ i }) => !!waiting(i) === unavailable)
         if (!group.length) return null
         return <section key={String(unavailable)}>
           {unavailable && <h3>Waiting for stock or a count</h3>}
-          {group.map(({ i, r }) => <div className="line" role="group" aria-label={i?.name ?? r.note} key={r.id}>
+          {group.map(({ i, r }) => <div className="entry" role="group" aria-label={i?.name ?? r.note} key={r.id}>
+            <div className="bar">
             {i && <Picture i={i} />}
-            <div className="grow"><strong>{i?.name ?? r.note}</strong>
-              {i && <><p>{units(i, r.amount)}</p><small>{r.note}</small></>}
+            <div className="grow"><h3>{i?.name ?? r.note}</h3>
+              {i && <>{i.packaging?.pick ? <p>{units(i, r.amount)} requested</p> : null}<small>{r.note}</small></>}
               {i && <small>{stock(i)}{i.check && ' · verify'}</small>}
             </div>
-            <div className="request-controls">
-              <button aria-label={`Edit ${i?.name ?? r.note} request`} className="icon"
-                onClick={() => open({ kind: 'request', i, r })}><Pencil size={17} /></button>
-              <button onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Cancel</button>
+            <button className="plain" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Cancel</button>
             </div>
-            {!display && <div className="actions">
-              {i ? <>
-                {unavailable ? <button onClick={() => open({ kind: 'count', i })}>Count</button> : <>
-                  <button onClick={() => open({ kind: 'take', r, i })}>Quantity</button>
-                  <button className="primary" onClick={() => action({ type: 'take', amount: Math.min(r.amount, i.stock!),
-                    item: i.id, request: r.id, counted: i.counted })}>I took {units(i, Math.min(r.amount, i.stock!))}</button>
-                </>}
-                <button onClick={() => open({ kind: 'missing', i })}>Not found</button>
-              </> : <button className="primary" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Done</button>}
-            </div>}
+            <div className="bar actions">
+              <div className="step">
+                {i && <button aria-label={`Request fewer ${i.name}`} onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: Math.max(0, r.amount - i.usual), note: r.note })}><Minus size={16} /></button>}
+                <button aria-label={`Edit ${i?.name ?? r.note} request`} onClick={() => open({ kind: 'request', i, r })}>{i ? pickup(i,r.amount) : 'Edit'}</button>
+                {i && <button aria-label={`Request more ${i.name}`} onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: r.amount + i.usual, note: r.note })}><Plus size={16} /></button>}
+              </div>
+              {!display && (i ? unavailable ? <button onClick={() => open({ kind: 'count', i })}>Set count</button> :
+                <button className="solid" onClick={() => action({ type: 'take', amount: Math.min(r.amount, i.stock!),
+                  item: i.id, request: r.id, counted: i.counted })}>I took {pickup(i, Math.min(r.amount, i.stock!))}</button>
+                : <button className="solid" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Done</button>)}
+            </div>
             {!display && i && !unavailable && <small className="effect">
               Deducts {Math.min(r.amount, i.stock!)} from stock and {i.stock! >= r.amount ? 'fulfills this request.' : `leaves ${units(i, r.amount - i.stock!)} requested.`}
             </small>}
+            {!display && i && <div className="bar">
+              {!unavailable && <button className="plain text" onClick={() => open({ kind: 'take', r, i })}>Quantity</button>}
+              <button className="plain text" onClick={() => open({ kind: 'missing', i })}>Not found</button>
+            </div>}
           </div>)}
         </section>
       })}
-      {!display && <>
+      {!!rows.length && <div className="bar foot"><span>{rows.length} requested</span>{clear}</div>}
+      {!display && <div className="pad">
         <h3>Verify on this trip</h3>
         {[...s.items].sort((a,b) => Number(b.check) - Number(a.check) || (a.verified ?? 0) - (b.verified ?? 0)).slice(0, 2).map(i =>
-          <div className="line" key={i.id}><span className="grow">{i.name}<small>Counted {date(i.verified)}</small></span><button onClick={() => open({ kind: 'count', i })}>Count</button></div>)}
+          <div className="line" key={i.id}><span className="grow">{i.name}<small>{i.verified ? `Counted ${date(i.verified)}` : 'Never counted'}</small></span><button onClick={() => open({ kind: 'count', i })}>Count</button></div>)}
         <details><summary>Take something else</summary>
           {s.items.filter(i => !requestFor(s, i) && !waiting(i)).map(i => <div className="line" key={i.id}>
             <span className="grow">{i.name} · {stock(i)}</span><button onClick={() => open({ kind: 'take', i })}>Take</button>
           </div>)}</details>
-      </>}
+      </div>}
     </>
   }
   const i = modal?.i, r = modal?.r
-  const filters = ['All', 'Requested', 'Check count', 'Out of stock']
-  const shown = items.filter(x => filter === 'All' || (filter === 'Requested' ? requestFor(s, x) :
-    filter === 'Check count' ? x.check || x.stock === null : x.stock === 0))
+  const filters = ['All items', ...categories.filter(c => c !== 'Other' || s.items.some(i => (i.category ?? 'Other') === c)),
+    ...(s.items.some(x => x.unfinished) ? ['Finish later'] : []), 'Requested', 'Check count', 'Out of stock']
+  const shown = items.filter(x => filter === 'All items' || filter === (x.category ?? 'Other') ||
+    (filter === 'Requested' && requestFor(s, x)) || (filter === 'Finish later' && x.unfinished) ||
+    (filter === 'Check count' && (x.check || x.stock === null)) || (filter === 'Out of stock' && x.stock === 0))
   const status = <div className="status">
     <button className={!online || queue.length || !ready ? 'warning' : ''} onClick={() => queue.length ? open({ kind: 'pending' }) : sync()}
       title={`Last sync ${date(snapshot.synced)} · ${queue.length ? 'View pending changes' : 'Refresh'}`}>
@@ -181,7 +191,7 @@ function App() {
     <button aria-label="Undo" disabled={!undo} onClick={() => undo && action({ type: 'undo', event: undo.event })}><Undo2 size={18} /><span className="wide">Undo</span></button>
   </div>
   const notices = <>
-      {!online && <p className="notice">Offline. You can’t see new purchases or changes from others until you reconnect.</p>}
+      {!online && !counting && <p className="notice">Offline. You can’t see new purchases or changes from others until you reconnect.</p>}
       {alert}
       {queue.filter(q => q.error).map(q => <div className="row notice" key={q.key}>
         <span>{describe(s, q.cmd.action)} · {date(q.time)} · {q.error}</span>
@@ -195,62 +205,67 @@ function App() {
   const searchBox = <label className="search"><Search size={18} /><input type="search" ref={bar} aria-label="Search" placeholder="Search items" value={query} onChange={e => {
     search(e.target.value); window.scrollTo(0, 0)
   }} /></label>
-  const requestCount = <><ClipboardList size={19} /> Requests <span className="badge">{s.requests.length}</span></>
+  const shopCount = s.items.filter(i => plan(s,i).packs > 0).length + s.extras.length
   return <div className={display ? 'display' : ''}>
-    <header><div className="wrap">
-      <h1 className="brand"><Warehouse /><span>Stockroom</span></h1>
-      {!small && searchBox}
-      {!shopping && !showRequests && status}
-      {small && <button className="requests-button" aria-haspopup="dialog" onClick={() => show('#bring')}>{requestCount}</button>}
-      {!display && <>
-        <button className="shop-button" aria-label="Shopping" aria-haspopup="dialog" onClick={() => show('#shopping')}><ShoppingBasket size={21} /><span className="wide">Shopping</span></button>
-        <button className="icon" aria-label="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>
-      </>}
+    <header><div className="wrap bar">
+      <div className="brand"><svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="round"><path d="M6 22V9h12v13m-6-13V5h8v4m4 12V8h9l3 13m-6-13V4m6 17 3-9h5l-2 10M3 21h42v7l-3 1-2 13H8L6 29l-3-1z" fill="#fff8db"/><path d="M3 28h42M15 33v4m9-4v4m9-4v4"/></svg>Stockroom</div>
+      <div className="row">
+        {!display && <button className="count-button" aria-label="Initial inventory" onClick={() => show('#count')}><ClipboardList size={19} /><span className="wide">Initial inventory</span><span className="short">Count</span></button>}
+        {small && <button aria-haspopup="dialog" onClick={() => show('#bring')}>Requests {s.requests.length}</button>}
+        {!display && <button className="solid" aria-label="Shopping" aria-haspopup="dialog" onClick={() => show('#shopping')}>
+          <ShoppingBasket className="wide" size={21} /><span>Shop<span className="wide">ping list</span></span><span className="badge">{shopCount}</span></button>}
+      </div>
     </div></header>
-    <main className="wrap">
-      {!shopping && !showRequests && notices}
+    <main className="wrap layout">
+      <section>
+      {!overlay && notices}
       {small && !display && !!s.purchases.length && <button className="notice" onClick={() => show('#bring')}>Bought, not put away ({s.purchases.length})</button>}
-      <div className="layout">
-        <div>
-          <div className="tools">
-            {small && searchBox}
-            <div className="toolbar filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}</div>
-            {!display && <button className="primary" onClick={() => open({ kind: 'item' })}><Plus size={18} /> Add item</button>}
+          <div className="bar tools">
+            <h1>On the shelves</h1>{searchBox}
+            {!display && <button aria-label="Add item" onClick={() => open({ kind: 'item' })}>+ Add item</button>}
           </div>
-          {!s.items.length && !display && <section className="panel"><h2>Start your inventory</h2>
+          <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}</div>
+          {!s.items.length && !display && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
             <p>Add your first item or explore a fictional household with 30 sample items.</p>
             <button onClick={() => action({ type: 'demo', withRequests: true })}>Load sample items</button></section>}
           {!shown.length && !!s.items.length && <p>No matching items.</p>}
-          <div className="grid">{shown.map(i => {
+          <div className="grid" id="grid">{shown.map(i => {
             const r = requestFor(s, i)
             return <article className={'tile' + (r ? ' selected' : '')} key={i.id}>
-              <button className="product" onClick={() => r ? open({ kind: 'request', i, r }) :
+              <button className="request" onClick={() => r ? open({ kind: 'request', i, r }) :
                 action({ type: 'request', item: i.id, amount: i.usual, note: '' })}>
                 <Picture i={i} />
-                <strong>{i.name}</strong><small>{stock(i)}{i.check && ' · verify'}</small>
-                <span className="tile-action">
-                  {r ? <Check size={16} /> : <Plus size={16} />}
-                  <span className="tile-label" data-reserve={`Requested: ${units(i, i.usual)}`}>
-                    <span>{r ? `Requested: ${units(i, r.amount)}` : `Request ${units(i, i.usual)}`}</span>
+                {r && <span className="picked"><Check size={16} /></span>}
+                <span className="itemName">{i.name}</span>
+                {i.spec && <span className="spec">{i.spec}</span>}
+                <span className={`stock ${!i.stock || i.check ? 'warn' : ''}`}>{stock(i)}{i.check && ' · verify'}{i.unfinished && ' · finish later'}</span>
+                <span className="cta">
+                  <Plus size={16} />
+                  <span className="tile-label" data-reserve={`Requested: ${pickup(i, i.usual)}`}>
+                    <span>{r ? `Requested: ${pickup(i, r.amount)}` : i.packaging?.pick ? `Request ${pickup(i, i.usual)}` : 'Request'}</span>
                   </span>
                 </span>
               </button>
-              {!display && <div className="row">
-                <button onClick={() => open({ kind: 'count', i })}>Count</button>
-                <button aria-label={`Edit ${i.name}`} onClick={() => open({ kind: 'item', i })}><Pencil size={16} /> Edit</button>
-              </div>}
+              {!display && <button className="plain edit" aria-label={`Edit ${i.name}`} onClick={() => open({ kind: 'item', i })}><Pencil size={18} /></button>}
             </article>
           })}</div>
-        </div>
+        <footer className="bar">
+          {!display && <button className="plain" aria-label="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /> Household access</button>}
+        </footer>
+      </section>
         {!small && <aside className="panel" aria-label="Requests" tabIndex={0}>
-          <div className="row request-title"><h2>{requestCount}</h2>{clear}</div>{requests()}
+          {requests()}
         </aside>}
-      </div>
     </main>
-    {!shopping && !showRequests && feedback}
-    {(shopping || showRequests) && <Sheet title={shopping ? 'Shopping' : `Requests (${s.requests.length})`} close={() => show('')}>
-      {status}{notices}
-      {shopping ? <>
+    {!overlay && <div className="sync-bar">{status}</div>}
+    {!overlay && feedback}
+    {overlay && <Sheet title={shopping ? 'Shopping' : counting ? 'Initial inventory' : `Requests (${s.requests.length})`} close={() => show('')}>
+      {counting && !online ? <details className="offline-count">
+        <summary>Offline · {queue.length ? `${queue.length} ${queue.every(q => q.cmd.action.type === 'count') ? 'count' : 'change'}${queue.length === 1 ? '' : 's'} saved on this device` : 'Working on this device'} · Syncs when online</summary>
+        <p>Last sync {date(snapshot.synced)}. Other people’s changes won’t appear until you reconnect.</p>
+        {status}
+      </details> : status}{notices}
+      {counting ? <Inventory s={s} send={send} close={() => show('')} /> : shopping ? <>
         {putAway}
         <label className="search"><Search size={18} /><input type="search" aria-label="Search shopping" placeholder="Search shopping" value={shopQuery} onChange={e => searchShop(e.target.value)} /></label>
         <Shopping s={s} send={send} query={shopQuery} />
@@ -268,7 +283,7 @@ function App() {
       <button type="button" onClick={close}>Keep requests</button>
       <button className="primary">Confirm clear</button>
     </Dialog>}
-    {modal?.kind === 'item' && <ItemForm s={s} send={send} close={close} i={i} />}
+    {modal?.kind === 'item' && <ItemForm s={s} send={send} close={close} i={i} count={() => open({ kind: 'count', i })} />}
     {modal?.kind === 'access' && <Access s={s} device={device} close={close} />}
     {modal?.kind === 'request' && r && <Dialog title={i?.name ?? 'Edit request'} close={close} submit={data =>
       send({ type: 'edit', request: r.id, previous: r.version, note: value(data, 'note'),
@@ -285,12 +300,12 @@ function App() {
       <button className="primary">Record retrieval</button>
     </Dialog>}
     {i && (modal?.kind === 'missing' || modal?.kind === 'count') && <Dialog title={i.name} close={close} submit={async data => {
-      const amount = data.has('unsure') ? null : data.has('zero') ? 0 : total(data, i.options[0].size)
+      const amount = data.has('unsure') ? null : data.has('zero') ? 0 : formTotal(data, packaging(i).levels)
       if (amount === null && !data.has('unsure')) throw new Error('Enter the count, including 0 for an empty shelf.')
       await send({ type: 'count', item: i.id, previous: i.version, amount })
     }}>
       <small>{stock(i)} · Last counted {date(i.verified)}</small>
-      {modal.kind === 'count' ? <><CountFields size={i.options[0].size} /><button className="primary">Save count</button></> :
+      {modal.kind === 'count' ? <><CountFields levels={packaging(i).levels} /><button className="primary">Save count</button></> :
         <><p>Keep the request open. Only a confirmed zero changes stock.</p><button name="zero">I counted zero</button></>}
       <button name="unsure">I’m not sure · check later</button>
     </Dialog>}

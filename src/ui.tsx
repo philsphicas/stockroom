@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, X } from 'lucide-react'
-import type { Action, Item, State } from './model'
+import { factor, type Action, type Item, type State } from './model'
 
-export type Send = (action: Action) => Promise<void>
+export type Send = (action: Action, photo?: Blob) => Promise<void>
 export type Props = { s: State; send: Send }
 export const date = (time: number | null) => time ? new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : 'never'
 export const matches = (i: Item, query: string) =>
-  [i.name, i.aliases, i.upc, i.costco].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  [i.name, i.aliases, i.upc, i.costco, i.spec, ...i.options.map(o => o.store)].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+export function quantity(name: string, n: number) {
+  const plural = /[^aeiou]y$/i.test(name) ? name.slice(0, -1) + 'ies' : name + (/(s|x|z|ch|sh)$/i.test(name) ? 'es' : 's')
+  return `${n} ${n === 1 ? name : plural}`
+}
+export function pickup(i: Item, n: number) {
+  if (!i.packaging) return units(i, n)
+  const { levels, pick } = i.packaging
+  const step = factor(levels, pick)
+  return n % step ? units(i, n) : quantity(levels[pick].name, n / step)
+}
 export function units(i: Item, amount: number) {
+  if (i.packaging) return quantity(i.unit, amount)
   const singular = /^(rolls|cans|bottles|bags|pieces|jars|cells|bars|bulbs|cartons|pairs|packs)$/.test(i.unit)
     ? i.unit.slice(0, -1) : i.unit === 'boxes' ? 'box' : i.unit
   return `${amount} ${amount === 1 ? singular : i.unit}`
@@ -27,8 +38,8 @@ export function Dialog({ title, close, children, submit }: {
   const [busy, setBusy] = useState(false)
   useEffect(() => { ref.current?.showModal() }, [])
   return <dialog ref={ref} aria-label={title} onCancel={close}>
-    <div className="row"><h2>{title}</h2><button aria-label="Close" className="icon" onClick={close}><X /></button></div>
-    <form onSubmit={async e => {
+    <div className="bar dialogHead"><h2>{title}</h2><button aria-label="Close" className="plain" onClick={close}><X /></button></div>
+    <form className="pad" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false} onSubmit={async e => {
       e.preventDefault()
       if (!submit || busy) return
       const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter)
@@ -55,7 +66,7 @@ const illustrations = new Map(Object.entries({
   'Oat milk': '🥛', 'Cleaning gloves': '🧤', Noodles: '🍜', 'Adhesive bandages': '🩹', Potatoes: '🥔',
 }))
 export function Picture({ i }: { i: Item }) {
-  if (i.photo) return <img className="picture" src={'/api/photos/' + i.photo} alt="" />
+  if (i.photo) return <img className="picture product" src={'/api/photos/' + i.photo} alt="" />
   const illustration = illustrations.get(i.name)
   if (illustration) return <span className="picture sample" aria-hidden="true"
     style={{ background: `hsl(${illustration.codePointAt(0)! * 47 % 360} 48% 89%)` }}>{illustration}</span>
