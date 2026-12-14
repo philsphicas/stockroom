@@ -23,7 +23,7 @@ The loopback preview cannot be opened from another physical device. A real phone
 
 ## Try a trip
 
-1. Tap **Paper towels** to request two rolls. Tap again to edit, add a note or cancel. **Undo** reverses your browser's latest available change, provided later work hasn't superseded it. Use **+ Errand** for a task without inventory. Press `/` to search by name, alias or code.
+1. Tap **Paper towels** to request two rolls. Tap again to edit, add a note or cancel. **Undo** reverses your browser's latest available change, provided later work hasn't superseded it. Press `/` to search by name, alias or code.
 2. Open [Bring home](http://127.0.0.1:8787/#bring). Take both rolls or change the quantity. Taking one leaves one requested. **Not found** can record a confirmed zero or flag an uncertain count for checking without changing the physical count.
 3. Open [Shopping](http://127.0.0.1:8787/#shopping). The sample starts with four rolls, two requested, a reorder point of three and a target of twelve. Both before and after retrieval the projected reserve is two, so the preferred store suggests one twelve-pack.
 4. Add it to the cart. Only **Confirm checkout** records a purchase. The reserve becomes fourteen, but only two rolls are on the shelf. **Put all away** raises stock to fourteen. Alternatively, split a purchase between requests, other home use and the shelf. Only the shelf portion increases stock.

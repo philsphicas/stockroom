@@ -74,8 +74,7 @@ function App() {
     const rows = s.requests.map(r => ({ r, i: s.items.find(i => i.id === r.item) }))
       .filter(({ r, i }) => !trip || (i ? matches(i, query) : r.note.toLowerCase().includes(query.toLowerCase())))
     return <aside className={trip ? 'trip' : 'panel'}>
-      <div className="row"><h2><ClipboardList size={21} /> Requests <span className="badge">{s.requests.length}</span></h2>
-        <button onClick={() => open({ kind: 'request' })}>+ Errand</button></div>
+      <h2><ClipboardList size={21} /> Requests <span className="badge">{s.requests.length}</span></h2>
       {!rows.length && <p className="empty">{trip ? 'No matching requests.' : 'Tap an item to add it to your next trip.'}</p>}
       {[false, true].map(unavailable => {
         const group = rows.filter(({ i }) => !!waiting(i) === unavailable)
@@ -176,15 +175,13 @@ function App() {
     </main>
     {modal?.kind === 'item' && <ItemForm s={s} send={send} close={close} i={i} />}
     {modal?.kind === 'access' && <Access s={s} device={device} close={close} />}
-    {modal?.kind === 'request' && <Dialog title={i?.name ?? 'Errand'} close={close} submit={async data => {
-      const note = value(data, 'note')
-      if (r) await send({ type: 'edit', request: r.id, previous: r.version, note, amount: data.has('cancel') ? 0 : i ? Number(data.get('amount')) : 1 })
-      else await send({ type: 'request', item: null, amount: 1, note })
-    }}>
-      {i && <NumberField name="amount" label={i.unit} initial={r?.amount} min={1} />}
-      <label>{i ? 'Note' : 'What needs doing?'}<input name="note" defaultValue={r?.note} required={!i} /></label>
-      <button className="primary">{r ? 'Save request' : 'Add errand'}</button>
-      {r && <button name="cancel" formNoValidate>Cancel request</button>}
+    {modal?.kind === 'request' && r && <Dialog title={i?.name ?? 'Edit request'} close={close} submit={data =>
+      send({ type: 'edit', request: r.id, previous: r.version, note: value(data, 'note'),
+        amount: data.has('cancel') ? 0 : i ? Number(data.get('amount')) : r.amount })}>
+      {i && <NumberField name="amount" label={i.unit} initial={r.amount} min={1} />}
+      <label>Note<input name="note" defaultValue={r.note} required={!i} /></label>
+      <button className="primary">Save request</button>
+      <button name="cancel" formNoValidate>Cancel request</button>
     </Dialog>}
     {modal?.kind === 'take' && i && <Dialog title={`Take ${i.name}`} close={close}
       submit={data => send({ type: 'take', item: i.id, amount: Number(data.get('amount')), counted: i.counted, request: r?.id ?? null })}>
