@@ -94,14 +94,28 @@ async function localData(begin: Begin) {
   ])
   return { cached, rows: values.map((entry, n) => ({ ...entry, key: keys[n] })) }
 }
-function replay(cached: Snapshot, rows: Entry[]) {
-  let state = cached.state
-  for (const r of rows) {
-    if (r.device !== cached.device.id || r.error || state.undo.some(u => u.event === r.cmd.id)) continue
-    try { state = apply(state, r.cmd, cached.device, r.time) }
-    catch (e) { r.error = String(e) }
+function projection() {
+  // Queue records are immutable except for server errors. A removed or
+  // newly rejected record anywhere in the prefix requires a fresh replay.
+  let prior: { device: string; revision: number; state: State; prefix: { key: number; error?: string; conflict?: string }[] } | undefined
+  return (cached: Snapshot, rows: (Entry & { key: number })[]) => {
+    const reuse = prior && prior.device === cached.device.id && prior.revision === cached.revision &&
+      prior.prefix.every((p, n) => p.key === rows[n]?.key && p.error === rows[n].error) ? prior : undefined
+    let state = reuse?.state ?? cached.state
+    const prefix = reuse?.prefix ?? []
+    for (const [n, r] of rows.entries()) {
+      if (n < prefix.length) {
+        if (prefix[n].conflict) r.error = prefix[n].conflict
+        continue
+      }
+      prefix.push({ key: r.key, error: r.error })
+      if (r.device !== cached.device.id || r.error || state.undo.some(u => u.event === r.cmd.id)) continue
+      try { state = apply(state, r.cmd, cached.device, r.time) }
+      catch (e) { prefix[n].conflict = r.error = String(e) }
+    }
+    prior = { device: cached.device.id, revision: cached.revision, state, prefix }
+    return state
   }
-  return state
 }
 async function save(begin: Begin, result: Snapshot, row?: Entry & { key: number }) {
   const tx = await begin(['snapshot', 'queue'], 'readwrite')
@@ -131,6 +145,7 @@ async function warm(state: State, online: boolean) {
   return true
 }
 export function useSync() {
+  const [replay] = useState(projection)
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [queue, setQueue] = useState<Awaited<ReturnType<typeof localData>>['rows']>([])
   const [recent, setRecent] = useState<Command>()
@@ -335,10 +350,10 @@ export function useSync() {
     const entry = { cmd, device: snapshot.device.id, time, unit, photo: await photo?.arrayBuffer() }
     const tx = await begin(['snapshot', 'queue'], 'readwrite')
     const pending = tx.objectStore('queue')
-    const [cached, rows] = await Promise.all([tx.objectStore('snapshot').get('current'), pending.getAll()])
+    const [cached, rows, keys] = await Promise.all([tx.objectStore('snapshot').get('current'), pending.getAll(), pending.getAllKeys()])
     if (!cached || cached.device.id !== entry.device || localStorage.getItem('signed-out'))
       throw new Error('Enrollment changed. Refresh before making changes.')
-    const state = apply(replay(cached, rows), cmd, cached.device, time)
+    const state = apply(replay(cached, rows.map((row, n) => ({ ...row, key: keys[n] }))), cmd, cached.device, time)
     const [key] = await Promise.all([pending.add(entry), tx.done])
     if (photo && cmd.action.type === 'save' && cmd.action.item.photo && window.caches) {
       try {

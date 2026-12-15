@@ -34,16 +34,16 @@ async function prepare(files: File[], state: State, revision: number) {
   return { summary, photos, cmd: { id, action: { type: 'import', rows, revision } } }
 }
 
-function Import({ s, revision, close, refresh, blocked }: {
-  s: State; revision: number; close: () => void; refresh: () => Promise<void>; blocked: boolean
+function Import({ s, device, revision, close, refresh, blocked }: {
+  s: State; device: string; revision: number; close: () => void; refresh: () => Promise<void>; blocked: boolean
 }) {
   const [batch, setBatch] = useState<Awaited<ReturnType<typeof prepare>>>()
   const [error, setError] = useState('')
   const stale = batch && batch.cmd.action.revision !== revision
   return <Dialog title="Import catalog" close={close} submit={async () => {
     if (!batch || stale || blocked || !(batch.summary.added + batch.summary.changed)) throw new Error('Sync and preview the file again.')
-    for (const [id, file] of batch.photos) await api(`photos?id=${id}`, new Blob([file], { type: 'image/jpeg' }))
-    await api('actions', batch.cmd)
+    for (const [id, file] of batch.photos) await api(`photos?id=${id}`, new Blob([file], { type: 'image/jpeg' }), device)
+    await api('actions', batch.cmd, device)
     await refresh()
   }}>
     <p>Select the catalog JSON and any referenced JPEGs together. Previewing reads them locally. Import does not set stock and cannot be undone.</p>
@@ -69,8 +69,8 @@ function Import({ s, revision, close, refresh, blocked }: {
 }
 
 type Decision = Extract<Action, { type: 'review' }>['decision']
-export function Review({ s, send, items, catalog, edit, revision, refresh, blocked }: Props & {
-  items: Item[]; catalog: boolean; edit: (i: Item) => void; revision: number; refresh: () => Promise<void>; blocked: boolean
+export function Review({ s, device, send, items, catalog, edit, revision, refresh, blocked }: Props & {
+  items: Item[]; device: string; catalog: boolean; edit: (i: Item) => void; revision: number; refresh: () => Promise<void>; blocked: boolean
 }) {
   const [all, setAll] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -92,7 +92,7 @@ export function Review({ s, send, items, catalog, edit, revision, refresh, block
           'Shelf evidence or purchases in the last six months, excluding cold storage.'}</p>
           <button onClick={() => setAll(!all)}>{all ? 'Show priority' : 'Show all undecided'}</button></>}
     </div>
-    {importing && <Import s={s} revision={revision} close={() => setImporting(false)} refresh={refresh} blocked={blocked} />}
+    {importing && <Import s={s} device={device} revision={revision} close={() => setImporting(false)} refresh={refresh} blocked={blocked} />}
     {error && <p role="alert">{error}</p>}
     {!list.length && <p>No matching products{!catalog && !all ? ' in priority review' : ''}.</p>}
     <div className="review-grid">{list.map(i => {

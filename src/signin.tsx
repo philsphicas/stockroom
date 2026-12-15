@@ -30,13 +30,13 @@ function matchCode(approval: string) {
   return <strong className="match-code">{approval.slice(0, 6).toUpperCase()}</strong>
 }
 
-export function Approve({ approval, close }: { approval: string; close: () => void }) {
+export function Approve({ approval, device, close }: { approval: string; device: string; close: () => void }) {
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   async function approve(role: 'display' | 'member') {
     setBusy(true)
     try {
-      await api('pair/approve', { approval, role })
+      await api('pair/approve', { approval, role }, device)
       setStatus('Approved. The other device will sign in automatically.')
     } catch (e) {
       setStatus(e instanceof Error ? e.message : String(e))

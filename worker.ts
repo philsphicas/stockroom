@@ -13,9 +13,12 @@ async function digest(token: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
 }
-async function read(db: D1Database) {
-  const row = await db.prepare('SELECT revision, data FROM household WHERE id=1')
+class EnrollmentExpired extends Error {}
+async function read(db: D1Database, device: Device) {
+  const row = await db.prepare(`SELECT revision, data FROM household
+    WHERE id=1 AND EXISTS (SELECT 1 FROM active_devices WHERE id=?)`).bind(device.id)
     .first<{ revision: number; data: string }>()
+  if (!row && await db.prepare('SELECT 1 FROM household WHERE id=1').first()) throw new EnrollmentExpired()
   if (!row) throw new Error('Apply the local D1 migration first.')
   return { revision: row.revision, state: JSON.parse(row.data) as State }
 }
@@ -137,7 +140,7 @@ async function route(req: Request, env: Env) {
     state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
   const update = () => problem('Stockroom has changed. Close all Stockroom tabs and reopen online to sync pending work. Do not clear site data.', 426)
   if (!post && path === 'state') {
-    const snapshot = await read(db)
+    const snapshot = await read(db, device)
     if (outdated(snapshot.state)) return update()
     if (trial && snapshot.revision === 0) {
       const id = crypto.randomUUID()
@@ -146,7 +149,7 @@ async function route(req: Request, env: Env) {
       const state = apply(snapshot.state, { id, action }, device, now)
       await db.prepare(`INSERT INTO events SELECT ?,?,?,?,1,? WHERE (SELECT revision FROM household WHERE id=1)=0`)
         .bind(id, device.id, now, JSON.stringify(action), JSON.stringify(state)).run()
-      return json({ ...await read(db), device })
+      return json({ ...await read(db, device), device })
     }
     const until = Date.now() + 31536000000
     if (enrollment.valid_until < until - 86400000) {
@@ -170,13 +173,13 @@ async function route(req: Request, env: Env) {
     const serialized = JSON.stringify(cmd.action)
     const action = cmd.action.type === 'import' ? JSON.stringify({ type: 'import', digest: await digest(serialized) }) : serialized
     for (let attempt = 0; attempt < 5; attempt++) {
-      const snapshot = await read(db)
+      const snapshot = await read(db, device)
       if (outdated(snapshot.state)) return update()
       const seen = await db.prepare('SELECT device,action FROM events WHERE id=?').bind(cmd.id)
         .first<{ device: string; action: string }>()
       if (seen) {
         if (seen.device !== device.id || seen.action !== action) return problem('Action ID already in use.', 409)
-        const latest = await read(db)
+        const latest = await read(db, device)
         return outdated(latest.state) ? update() : json({ ...latest, device })
       }
       if (cmd.action.type === 'import') {
@@ -261,6 +264,7 @@ export default {
   async fetch(req: Request, env: Env) {
     try { return await route(req, env) }
     catch (e) {
+      if (e instanceof EnrollmentExpired) return problem('Enrollment expired. Sign in again.', 401)
       if (e instanceof Conflict) return problem(e.message, 409)
       if (e instanceof z.ZodError) return problem(e.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; '))
       if (e instanceof SyntaxError) return problem('Malformed JSON.')

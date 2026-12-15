@@ -139,7 +139,7 @@ function App() {
   const alert = error && <div role="alert" className="row">{error}<button onClick={() => setError('')}>Dismiss</button></div>
   if (!preview && approval && snapshot && join === undefined) return <main className="welcome">
     <Warehouse size={44} /><h1>Stockroom</h1>{alert}
-    {snapshot.device.role === 'member' ? <Approve key={approval} approval={approval} close={cancelApproval} /> :
+    {snapshot.device.role === 'member' ? <Approve key={`${approval}:${snapshot.device.id}`} device={snapshot.device.id} approval={approval} close={cancelApproval} /> :
       <><p>Scan with a full member’s browser. This device can only make requests.</p><button onClick={cancelApproval}>Back</button></>}
   </main>
   if (!snapshot || join !== undefined) return <main className="welcome">
@@ -297,7 +297,7 @@ function App() {
           {!state.items.length && !display && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
             <p>Add your first item or explore a fictional household with 30 sample items.</p>
             <button onClick={() => action({ type: 'demo', withRequests: true })}>Load sample items</button></section>}
-          {!shelves ? <Review key={view} s={state} items={shown} catalog={view === 'Catalog'} edit={i => open({ kind: 'item', i })}
+          {!shelves ? <Review key={`${view}:${device.id}`} device={device.id} s={state} items={shown} catalog={view === 'Catalog'} edit={i => open({ kind: 'item', i })}
             send={send} revision={snapshot.revision} refresh={sync} blocked={!online || !!queue.length} /> : <>
           {!shown.length && !!state.items.length && <p>No matching items. {!display && 'Try searching Catalog.'}</p>}
           <div className="grid" id="grid">{shown.map(i => {
@@ -371,7 +371,7 @@ function App() {
       </div>)}
     </Dialog>}
     {modal?.kind === 'item' && <ItemForm s={state} send={send} close={close} i={i} pending={!!queue.length} count={() => open({ kind: 'count', i })} />}
-    {modal?.kind === 'access' && <Access s={state} device={device} close={close} />}
+    {modal?.kind === 'access' && !display && <Access key={device.id} s={state} device={device} close={close} />}
     {modal?.kind === 'request' && r && <Dialog title={i?.name ?? 'Edit request'} close={close} submit={data =>
       send({ type: 'edit', request: r.id, previous: r.version, note: value(data, 'note'),
         amount: data.has('cancel') ? 0 : i ? Number(data.get('amount')) : r.amount })}>

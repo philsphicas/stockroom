@@ -459,6 +459,8 @@ async function checkImport(page: Page, phone: Page) {
   await button(page, 'Import catalog').click()
   await page.getByLabel('Catalog files').setInputFiles(files)
   await expect(page.getByText(/1 new · 0 updated/)).toBeVisible()
+  const expected = (await (await page.request.get('/api/state')).json()).device.id
+  const uploaded = page.waitForRequest('**/api/photos?id=*')
   const submitted = page.waitForRequest('**/api/actions')
   await page.evaluate(() => {
     const match = Cache.prototype.match
@@ -469,6 +471,8 @@ async function checkImport(page: Page, phone: Page) {
     window.addEventListener('resume-cache', () => { Cache.prototype.match = match }, { once: true })
   })
   await button(page, 'Apply import').click()
+  for (const request of await Promise.all([uploaded, submitted]))
+    expect(await request.headerValue('X-Stockroom-Device')).toBe(expected)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.sync-detail')).toContainText('Preparing offline access')
   await expect(page.locator('.status .warning')).toHaveCount(0)
@@ -495,4 +499,26 @@ async function checkImport(page: Page, phone: Page) {
   await settled(page)
   await phone.evaluate(() => window.dispatchEvent(new Event('pageshow')))
   await expect(phone.locator('.tile').filter({ hasText: 'Sample tomato' })).toContainText('In stock')
+  await page.context().setOffline(true)
+  await page.evaluate(() => {
+    const clone = window.structuredClone
+    let copies = 0
+    window.structuredClone = (value, options) => {
+      if (value && typeof value === 'object' && 'items' in value && 'undo' in value)
+        sessionStorage.setItem('copies', String(++copies))
+      return clone(value, options)
+    }
+  })
+  await button(page, 'Shopping').click()
+  for (let n = 1; n <= 8; n++) {
+    await button(page, 'Add one-off').click()
+    await page.getByLabel('What to buy').fill(`Sample ${n}`)
+    await button(page, 'Add to list').click()
+    await expect(page.locator('.sync-detail')).toContainText(`${n} pending`)
+  }
+  const copies = await page.evaluate(() => Number(sessionStorage.getItem('copies')))
+  expect(copies).toBeGreaterThan(0)
+  expect(copies).toBeLessThanOrEqual(16)
+  await page.context().setOffline(false)
+  await settled(page)
 }

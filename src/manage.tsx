@@ -232,14 +232,14 @@ export function Access({ s, device, close }: { s: State; device: Device; close: 
   const [editing, setEditing] = useState<Device>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  async function load() { setDevices(await api('devices')) }
+  async function load() { setDevices(await api('devices', undefined, device.id)) }
   useEffect(() => { load().catch(e => setError(String(e))) }, [])
   useEffect(() => {
     if (!invite) return
     let active = true
     const timer = setInterval(async () => {
       try {
-        const list = await api<typeof devices>('devices')
+        const list = await api<typeof devices>('devices', undefined, device.id)
         if (!active) return
         setDevices(list)
         if (!list.some(d => d.id === invite.id && d.expires === invite.expires)) setInvite(undefined)
@@ -252,7 +252,7 @@ export function Access({ s, device, close }: { s: State; device: Device; close: 
     setError('')
     setInvite(undefined)
     try {
-      const result = await api<Invitation>('invite', { role, replace: invite?.id })
+      const result = await api<Invitation>('invite', { role, replace: invite?.id }, device.id)
       setInvite({ ...result, role })
     } catch (e) {
       setError(`${e} Check pending invitations and revoke any unused code before trying again.`)
@@ -262,7 +262,7 @@ export function Access({ s, device, close }: { s: State; device: Device; close: 
     }
   }
   if (editing) return <Dialog key={editing.id} title="Rename device" close={() => setEditing(undefined)} submit={async data => {
-    await api('rename', { id: editing.id, name: value(data, 'name') })
+    await api('rename', { id: editing.id, name: value(data, 'name') }, device.id)
     await load()
   }}>
     <label>Device name<input name="name" defaultValue={editing.name} maxLength={60} required /></label>
@@ -287,7 +287,7 @@ export function Access({ s, device, close }: { s: State; device: Device; close: 
       {!d.expires && <button type="button" onClick={() => setEditing(d)}>Rename</button>}
       {d.id !== device.id && <button type="button" disabled={busy} onClick={async () => {
         try {
-          await api('revoke', { id: d.id, pending: !!d.expires })
+          await api('revoke', { id: d.id, pending: !!d.expires }, device.id)
           if (invite?.id === d.id) setInvite(undefined)
           await load()
         } catch (e) { setError(String(e)) }
