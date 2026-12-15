@@ -19,9 +19,13 @@ The command builds the React app, applies local D1 migrations and runs the Worke
 
 ### Add another browser
 
+On the new device choose **Sign in with another device**. Scan the QR with a full member's phone, sign in there if needed, and compare the two six-character codes. Approve **Requests only** for HomeView or **Full access** for a trusted member. The new device signs in automatically. The QR expires in ten minutes. Never approve a QR sent to you or shown on an unfamiliar screen.
+
+With email sign-in configured, members can instead choose **Sign in with email** and enter Cloudflare's one-time PIN. No invitation or other device is needed. This creates a revocable browser enrollment, not a requirement to enter a PIN every time.
+
 Open **Household access → Add device** (gear beside Add item). The QR defaults to **Full access**, including stock, shopping and device management. For HomeView, select **Requests only** before scanning. Changing permissions replaces the previous code. Request-only displays have larger tiles and request controls; the Worker rejects stock, shopping and administrative changes. Scan with iPhone Camera, tap the link and choose **Join household** within 15 minutes, or enter the code manually. The QR is generated locally. Keep it private. Each code works once. Devices are named automatically; use **Rename** or **Revoke** in Household access.
 
-Private browsing can lose enrollment and unsynced changes. On iPhone, open the site in a regular Safari tab, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and launch the icon. If prompted, enter the code there and choose **Join household** rather than using the code first in a private tab. Keep at least one full-access browser enrolled; clearing all member cookies loses browser access.
+Private browsing can lose enrollment and unsynced changes. On iPhone, open the site in a regular Safari tab, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and sign in from the icon. Without email recovery, keep at least one full-access browser enrolled.
 
 The loopback preview cannot be opened from another physical device. A real phone or pinned display needs a shared HTTPS origin. This repository has a local-only database placeholder, no production bootstrap and no deployment configuration for a real household. Do not expose the local preview or enable `LOCAL_DEMO` on a public service.
 
@@ -61,6 +65,14 @@ Use a dedicated Worker and a new D1 database. Keep their configuration in ignore
 For the first browser only, run `node scripts/invite-owner.mjs | pbcopy` on a trusted Mac signed into Wrangler. Paste into **One-time invitation code** on the deployed site and choose **Join household** within 15 minutes. Only the code digest is sent to D1. The command refuses to issue another code while an invitation is active or a browser is enrolled. Use **Household access** for subsequent browsers.
 
 Enrollment, offline actions and cached data are specific to each hostname. When adding a custom domain, keep the previous address working. Sync pending changes there, create an invitation and enter its code on the new site. The QR opens the hostname that issued it.
+
+### Optional email sign-in
+
+Apply migration `0003_sign_in.sql` before deploying this version. In Cloudflare Zero Trust, create a **Self-hosted** Access application protecting only `your-host/api/email`, not the whole site or `/api/*`. Enable only **One-time PIN**, use a short session (15 minutes), and add a single **Allow** policy with **Include → Emails** listing individual full members. Do not allow a whole email domain, bypass rules or service tokens.
+
+In the private D1 console, set `INSERT INTO email_login (origin,issuer,audience) VALUES ('https://your-host','https://your-team.cloudflareaccess.com','your-application-AUD');` using the exact origin and issuer without trailing slashes. The Worker verifies the signed identity, issuer, application audience and expiry. Access is the sole email allowlist. Do not reuse the application for any other purpose or put member addresses in source, build variables or previews.
+
+To change who can sign in, edit that application's **Policies → Allow → Include → Emails** and save. Adding a member needs no deploy. When removing someone, also revoke their Access session and use **Household access → Revoke** for their enrolled browsers. Each Stockroom cookie lasts up to one year independently of Access. Revocation takes effect on the next connection; it cannot erase existing offline copies.
 
 ### Cloudflare Workers Builds
 

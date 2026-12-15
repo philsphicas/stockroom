@@ -1,0 +1,149 @@
+import { useEffect, useState } from 'react'
+import { QRCodeCanvas } from 'qrcode.react'
+import { api, ApiError } from './sync'
+
+type Pair = { approval: string; expires: number }
+
+export function readApproval() {
+  const hash = location.hash
+  if (!hash.startsWith('#approve=') && hash !== '#signed-in' && hash !== '#email-failed') return ''
+  history.replaceState(null, '', location.pathname)
+  if (hash.startsWith('#approve=')) return hash.slice(9)
+  const pending = sessionStorage.getItem('approval') ?? ''
+  if (hash === '#signed-in') sessionStorage.removeItem('approval')
+  return pending
+}
+
+function matchCode(approval: string) {
+  return <strong className="match-code">{approval.slice(0, 6).toUpperCase()}</strong>
+}
+
+export function Approve({ approval, close }: { approval: string; close: () => void }) {
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function approve(role: 'display' | 'member') {
+    setBusy(true)
+    try {
+      await api('pair/approve', { approval, role })
+      setStatus('Approved. The other device will sign in automatically.')
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e))
+    }
+  }
+  return <>
+    <h2>Sign in another device?</h2>
+    {status ? <p role="status">{status}</p> : <>
+      <p>Only approve a device you can see. Check that it shows this same code:</p>
+      {matchCode(approval)}
+      <p>For HomeView, choose Requests only. Full access also allows stock changes, shopping and managing other devices.</p>
+      <button className="primary" disabled={busy} onClick={() => approve('display')}>Approve Requests only</button>
+      <button disabled={busy} onClick={() => approve('member')}>Approve Full access</button>
+    </>}
+    <button disabled={busy && !status} onClick={close}>{status ? 'Done' : 'Cancel'}</button>
+  </>
+}
+
+function Waiting({ pair, close }: { pair: Pair; close: () => void }) {
+  const [message, setMessage] = useState('')
+  const [ended, setEnded] = useState(false)
+  useEffect(() => {
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    async function poll() {
+      if (stopped) return
+      try {
+        const result = await api<{ joined: boolean }>('pair/claim', { approval: pair.approval })
+        if (result.joined) {
+          sessionStorage.removeItem('pair')
+          return location.reload()
+        }
+        setMessage('')
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 410) {
+          sessionStorage.removeItem('pair')
+          return setEnded(true)
+        }
+        if (e instanceof ApiError && e.status === 409) return location.reload()
+        setMessage('Waiting for a connection. Retrying…')
+      }
+      if (!stopped) timer = setTimeout(poll, 2500)
+    }
+    void poll()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [pair])
+  async function cancel() {
+    try {
+      await api('pair/cancel', { approval: pair.approval })
+      sessionStorage.removeItem('pair')
+      close()
+    } catch {
+      setMessage('Could not cancel. Reconnect and try again or wait for the code to expire.')
+    }
+  }
+  if (ended) return <><p>This code has expired or was already used.</p><button onClick={close}>Start again</button></>
+  return <div className="pair">
+    <p>Scan with a household member’s phone camera. Open the link, check the matching code and approve access.</p>
+    <QRCodeCanvas value={`${location.origin}/#approve=${pair.approval}`} size={245} minVersion={6} level="M" marginSize={4} aria-label="Device sign-in QR code" />
+    {matchCode(pair.approval)}
+    <p role="status">{message || `Waiting for approval until ${new Date(pair.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}</p>
+    <button onClick={cancel}>Cancel</button>
+  </div>
+}
+
+export function SignIn({ name, email, approval, cancel, report, invitation }: {
+  name: string; email: boolean; approval: string; cancel: () => void; report: (e: unknown) => void; invitation: string
+}) {
+  const [pair, setPair] = useState<Pair | null>(() => invitation ? null : JSON.parse(sessionStorage.getItem('pair') ?? 'null'))
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const resume = () => setBusy(false)
+    window.addEventListener('pageshow', resume)
+    return () => window.removeEventListener('pageshow', resume)
+  }, [])
+  function saveApproval() {
+    if (approval) sessionStorage.setItem('approval', approval)
+    else sessionStorage.removeItem('approval')
+  }
+  async function start(useEmail: boolean) {
+    setBusy(true)
+    try {
+      if (useEmail) {
+        await api('email-start', { name })
+        saveApproval()
+        location.assign('/api/email')
+      } else {
+        const next = await api<Pair>('pair/start', { name })
+        sessionStorage.setItem('pair', JSON.stringify(next))
+        setPair(next)
+        setBusy(false)
+      }
+    } catch (e) {
+      report(e)
+      setBusy(false)
+    }
+  }
+  if (pair && !approval) return <Waiting pair={pair} close={() => setPair(null)} />
+  return <>
+    {approval && <p>Sign in as a full member to review this device. Signing in alone does not approve it.</p>}
+    {email && <button className="primary" disabled={busy} onClick={() => start(true)}>Sign in with email</button>}
+    {approval ? <button onClick={cancel}>Cancel</button> :
+      <button disabled={busy} onClick={() => start(false)}>Sign in with another device</button>}
+    <form onSubmit={async e => {
+      e.preventDefault()
+      const code = String(new FormData(e.currentTarget).get('code')).trim()
+      setBusy(true)
+      try {
+        await api('join', { code, name })
+        saveApproval()
+        if (approval) history.replaceState(null, '', '/#signed-in')
+        location.reload()
+      } catch (e) {
+        report(e)
+        setBusy(false)
+      }
+    }}>
+      <label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} defaultValue={invitation} /></label>
+      <button disabled={busy} className={invitation ? 'primary' : ''}>Join household</button>
+    </form>
+  </>
+}

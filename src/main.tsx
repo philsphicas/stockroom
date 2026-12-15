@@ -4,6 +4,7 @@ import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings,
 import { categories, plan, requestFor, type Action, type Command, type Item, type Need, type State } from './model'
 import { api, preview, useSync } from './sync'
 import { Access, ItemForm } from './manage'
+import { Approve, readApproval, SignIn } from './signin'
 import { CountFields, formTotal, Inventory, packaging } from './counting'
 import { PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
@@ -77,9 +78,18 @@ function receipt(s: State, cmd: Command) {
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
 function App() {
-  const { snapshot, send, queue, recent, online, ready, join, sync, error, setError, discard } = useSync()
+  const { snapshot, send, queue, recent, online, ready, join, email, sync, error, setError, discard } = useSync()
   const [small, setSmall] = useState(compact.matches)
   const [invitation, setInvitation] = useState(readInvite)
+  const [emailFailed] = useState(location.hash === '#email-failed')
+  const [approval, setApproval] = useState(readApproval)
+  function cancelApproval() {
+    sessionStorage.removeItem('approval')
+    setApproval('')
+  }
+  useEffect(() => {
+    if (snapshot && !preview) sessionStorage.removeItem('pair')
+  }, [snapshot?.device.id])
   const [sheet, setSheet] = useState(location.hash)
   const [shopQuery, searchShop] = useState('')
   const [query, search] = useState('')
@@ -95,6 +105,7 @@ function App() {
   useEffect(() => {
     const change = () => {
       if (location.hash.startsWith('#join=')) setInvitation(readInvite())
+      if (location.hash.startsWith('#approve=')) setApproval(readApproval())
       setSheet(location.hash)
     }
     const resize = () => setSmall(compact.matches)
@@ -115,18 +126,20 @@ function App() {
   }, [])
   const report = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
   const alert = error && <div role="alert" className="row">{error}<button onClick={() => setError('')}>Dismiss</button></div>
+  if (!preview && approval && snapshot && join === undefined) return <main className="welcome">
+    <Warehouse size={44} /><h1>Stockroom</h1>{alert}
+    {snapshot.device.role === 'member' ? <Approve key={approval} approval={approval} close={cancelApproval} /> :
+      <><p>Scan with a full member’s browser. This device can only make requests.</p><button onClick={cancelApproval}>Back</button></>}
+  </main>
   if (!snapshot || join !== undefined) return <main className="welcome">
     <Warehouse size={44} /><h1>Stockroom</h1>{alert}
-    {join !== undefined ? <form onSubmit={async e => {
-      e.preventDefault()
-      try { await api('join', { code: value(new FormData(e.currentTarget), 'code'), name: browserName() }); location.reload() }
-      catch (e) { report(e) }
-    }}>
-      {join ? <p>Set up your first local browser. You can add fictional items or start with empty shelves.</p> :
-        <><label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} defaultValue={invitation} /></label>
-          <small>Private tabs can lose access and unsynced changes. Join in a regular tab or open Stockroom from your Home Screen and enter the code there.</small></>}
-      <button className="primary">{join ? 'Start local household' : 'Join household'}</button>
-    </form> : <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button>}
+    {emailFailed && <p role="alert">Email sign-in could not be verified. Please try again.</p>}
+    {join === undefined ? <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button> :
+      join ? <><p>Set up your first local browser. You can add fictional items or start with empty shelves.</p>
+        <button className="primary" onClick={() => api('join', { code: '' }).then(() => location.reload()).catch(report)}>Start local household</button></> :
+      <SignIn name={browserName()} email={email} approval={approval} invitation={invitation}
+        cancel={cancelApproval} report={report} />}
+    {join === false && <small>Private tabs can lose access and unsynced changes. Use a regular tab or open Stockroom from your Home Screen.</small>}
   </main>
   const { device, state } = snapshot
   const archived = state.items.filter(i => i.archived)

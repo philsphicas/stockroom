@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { verifyMember, type AccessConfig } from './access'
 import { allowed, apply, command, Conflict, type Device, type State } from './src/model'
 
 interface Env { DB: D1Database; PHOTOS?: R2Bucket; LOCAL_DEMO?: string; LAYOUT_TRIAL?: string; PHOTO_PREVIEW?: string }
@@ -6,6 +7,8 @@ const json = (body: unknown, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
 const problem = (error: string, status = 400) => json({ error }, status)
 const deviceName = z.string().trim().min(1).max(60)
+const role = z.enum(['member', 'display'])
+const pairUnavailable = () => problem('This code expired or was already used. Start again on the other device.', 410)
 async function digest(token: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
@@ -26,6 +29,29 @@ async function route(req: Request, env: Env) {
   // Cookies are shared across ports, unlike IndexedDB and service workers.
   const trial = local && env.LAYOUT_TRIAL === 'true'
   const cookieName = trial ? 'stockroom_trial' : local && env.PHOTO_PREVIEW === 'true' ? 'stockroom_photos' : 'stockroom'
+  const session = (token: string) => `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}`
+  const cookie = (key: string) => req.headers.get('Cookie')?.split(/;\s*/).find(c => c.startsWith(key + '='))?.slice(key.length + 1)
+  const access = () => db.prepare('SELECT issuer,audience FROM email_login WHERE origin=?').bind(url.origin).first<AccessConfig>()
+  if (post && path === 'email-start') {
+    if (!await access()) return problem('Email sign-in is not configured at this address.', 403)
+    const { name } = z.object({ name: deviceName }).parse(await req.json())
+    return json({}, 200, { 'Set-Cookie': `__Host-stockroom_login=${encodeURIComponent(name)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=900` })
+  }
+  if (req.method === 'GET' && path === 'email') {
+    const config = await access()
+    const assertion = req.headers.get('Cf-Access-Jwt-Assertion')
+    const name = cookie('__Host-stockroom_login')
+    const headers = new Headers({ 'Cache-Control': 'no-store', Location: '/#email-failed' })
+    headers.append('Set-Cookie', '__Host-stockroom_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0')
+    if (name && config && assertion && await verifyMember(assertion, config)) {
+      const token = crypto.randomUUID()
+      await db.prepare("INSERT INTO devices VALUES (?,?,'member',?,NULL)")
+        .bind(crypto.randomUUID(), deviceName.parse(decodeURIComponent(name)), await digest(token)).run()
+      headers.append('Set-Cookie', session(token))
+      headers.set('Location', '/#signed-in')
+    }
+    return new Response(null, { status: 303, headers })
+  }
   if (post && path === 'join') {
     const { code, name } = z.object({ code: z.string().max(100), name: deviceName.default('Web browser') }).parse(await req.json())
     const token = crypto.randomUUID()
@@ -36,14 +62,50 @@ async function route(req: Request, env: Env) {
       : await db.prepare("UPDATE devices SET secret=?, expires=NULL, name=coalesce(nullif(name,''),?) WHERE secret=? AND expires>?")
           .bind(secret, name, await digest(code), Date.now()).run()
     if (!result.meta.changes) return problem('Use a new invitation from an enrolled member.', 403)
-    return json({}, 200, { 'Set-Cookie': `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}` })
+    return json({}, 200, { 'Set-Cookie': session(token) })
   }
-  const cookie = req.headers.get('Cookie')?.split(/;\s*/).find(c => c.startsWith(cookieName + '='))?.slice(cookieName.length + 1)
-  const device = cookie && await db.prepare('SELECT id,name,role FROM devices WHERE secret=? AND expires IS NULL')
-    .bind(await digest(cookie)).first<Device>()
+  const token = cookie(cookieName)
+  const device = token && await db.prepare('SELECT id,name,role FROM devices WHERE secret=? AND expires IS NULL')
+    .bind(await digest(token)).first<Device>()
+  if (post && path === 'pair/start' && !device) {
+    const { name } = z.object({ name: deviceName }).parse(await req.json())
+    const approval = crypto.randomUUID()
+    const claim = crypto.randomUUID()
+    const expires = Date.now() + 600_000
+    await db.batch([
+      db.prepare('DELETE FROM pairing WHERE expires<=?').bind(Date.now()),
+      db.prepare('INSERT INTO pairing (approval,claim,name,expires) VALUES (?,?,?,?)')
+        .bind(await digest(approval), await digest(claim), name, expires),
+    ])
+    // Activate this cookie only after approval. Losing the final poll response
+    // cannot strand an enrollment whose cookie never reached the browser.
+    return json({ approval, expires }, 200, { 'Set-Cookie': session(claim) })
+  }
+  if (post && (path === 'pair/claim' || path === 'pair/cancel')) {
+    const { approval } = z.object({ approval: z.string().uuid() }).parse(await req.json())
+    if (!token) return pairUnavailable()
+    const key = await digest(token)
+    const code = await digest(approval)
+    if (path === 'pair/cancel') {
+      await db.prepare('DELETE FROM pairing WHERE claim=? AND approval=?').bind(key, code).run()
+      return json({})
+    }
+    if (device) return problem('Already signed in. Reload this page.', 409)
+    const row = await db.prepare('SELECT role FROM pairing WHERE claim=? AND approval=? AND expires>?')
+      .bind(key, code, Date.now()).first()
+    if (!row) return pairUnavailable()
+    if (!row.role) return json({ joined: false })
+    const [insert] = await db.batch([
+      db.prepare(`INSERT INTO devices SELECT ?,name,role,claim,NULL FROM pairing
+        WHERE claim=? AND expires>? AND role IS NOT NULL`).bind(crypto.randomUUID(), key, Date.now()),
+      db.prepare('DELETE FROM pairing WHERE claim=?').bind(key),
+    ])
+    if (!insert.meta.changes) return pairUnavailable()
+    return json({ joined: true })
+  }
   if (!device) {
     const bootstrap = local && !await db.prepare('SELECT id FROM devices LIMIT 1').first()
-    return json({ error: 'Enrollment required.', bootstrap }, 401)
+    return json({ error: 'Enrollment required.', bootstrap, email: !!await access() }, 401)
   }
   if (!post && path === 'state') {
     const snapshot = await read(db)
@@ -87,6 +149,13 @@ async function route(req: Request, env: Env) {
     return problem('Busy. Retrying shortly.', 503)
   }
   if (device.role !== 'member') return problem('Members only.', 403)
+  if (post && path === 'pair/approve') {
+    const input = z.object({ approval: z.string().uuid(), role }).parse(await req.json())
+    const result = await db.prepare(`UPDATE pairing SET role=?,approver=? WHERE approval=? AND role IS NULL AND expires>?
+      AND EXISTS (SELECT 1 FROM devices WHERE id=? AND role='member')`)
+      .bind(input.role, device.id, await digest(input.approval), Date.now(), device.id).run()
+    return result.meta.changes ? json({}) : pairUnavailable()
+  }
   if (post && path === 'photos') {
     if (Number(req.headers.get('Content-Length') ?? Infinity) > 512000) return problem('Photo too large.')
     const bytes = new Uint8Array(await req.arrayBuffer())

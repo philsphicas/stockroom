@@ -5,6 +5,16 @@ const settled = (p: Page) => expect(p.getByText(/0 pending · Saved offline/)).t
 const paper = (p: Page) => p.getByRole('group', { name: 'Paper towels' })
 const requests = (p: Page) => p.getByRole('button', { name: /^Requests/ })
 const scrollY = (p: Page) => p.evaluate(() => window.scrollY)
+async function scan(p: Page) {
+  const pixels = await p.locator('.pair canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const { width, height } = canvas
+    const data = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
+    return { width, height, gray: Array.from(data.filter((_, j) => j % 4 === 0)) }
+  })
+  const { QRCodeReader, BinaryBitmap, HybridBinarizer, RGBLuminanceSource } = await import('@zxing/library')
+  const source = new RGBLuminanceSource(Uint8ClampedArray.from(pixels.gray), pixels.width, pixels.height)
+  return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText()
+}
 async function checkRequestPosition(p: Page) {
   const tile = p.locator('.request').filter({ hasText: 'Chocolate' })
   await tile.evaluate(el => el.scrollIntoView({ block: 'center' }))
@@ -98,14 +108,7 @@ test('shared requests, offline trip, checkout, private photo and display access'
     await button(page, 'Add device').click()
     await expect(page.getByLabel('Permissions')).toHaveValue('member')
     if (role === 'member') {
-      const pixels = await page.locator('.pair canvas').evaluate((canvas: HTMLCanvasElement) => {
-        const { width, height } = canvas
-        const data = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
-        return { width, height, gray: Array.from(data.filter((_, j) => j % 4 === 0)) }
-      })
-      const { QRCodeReader, BinaryBitmap, HybridBinarizer, RGBLuminanceSource } = await import('@zxing/library')
-      const source = new RGBLuminanceSource(Uint8ClampedArray.from(pixels.gray), pixels.width, pixels.height)
-      const url = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText()
+      const url = await scan(page)
       const manual = await page.locator('.pair input').inputValue()
       expect(url === `${origin}/#join=${manual}`).toBe(true)
       await page.getByLabel('Close', { exact: true }).click()
@@ -200,6 +203,11 @@ test('shared requests, offline trip, checkout, private photo and display access'
   await expect(display.getByText('Requested: 1 can', { exact: true })).toHaveCount(0)
   await settled(display)
   expect((await post(display, 'actions', { id: crypto.randomUUID(), action: { type: 'demo' } })).status()).toBe(403)
+  const joining = await browser.newPage({ baseURL: origin, viewport: { width: 360, height: 740 } })
+  const pending = await (await post(joining, 'pair/start', { name: 'New screen' })).json()
+  expect((await post(display, 'pair/approve', { approval: pending.approval, role: 'member' })).status()).toBe(403)
+  await post(joining, 'pair/cancel', { approval: pending.approval })
+  expect((await post(phone, 'pair/approve', { approval: pending.approval, role: 'member' })).status()).toBe(410)
   const device = (await (await display.request.get('/api/state')).json()).device
   await post(page, 'revoke', { id: device.id })
   expect((await display.request.get('/api/state')).status()).toBe(401)
@@ -288,6 +296,43 @@ test('shared requests, offline trip, checkout, private photo and display access'
   await phone.getByText('Review conflict').click()
   await button(phone, 'Dismiss unsent change').click()
   await settled(phone)
+  const scanner = await phone.context().newPage()
+  for (const role of ['display', 'member']) {
+    await joining.goto('/')
+    const start = joining.waitForResponse('**/api/pair/start')
+    await button(joining, 'Sign in with another device').click()
+    const { approval } = await (await start).json()
+    const link = await scan(joining)
+    expect(link).toBe(`${origin}/#approve=${approval}`)
+    await fits(joining)
+    await joining.reload()
+    await expect(joining.locator('.match-code')).toHaveText(approval.slice(0, 6).toUpperCase())
+    await scanner.goto(link)
+    await expect(scanner.locator('.match-code')).toHaveText(approval.slice(0, 6).toUpperCase())
+    expect(scanner.url()).toBe(origin + '/')
+    expect((await joining.request.get('/api/state')).status()).toBe(401)
+    if (role === 'display') {
+      await joining.route('**/api/pair/claim', async route => {
+        const response = await route.fetch()
+        if ((await response.json()).joined) {
+          await route.abort()
+          await joining.unroute('**/api/pair/claim')
+        } else await route.fulfill({ response })
+      })
+    }
+    await button(scanner, role === 'display' ? 'Approve Requests only' : 'Approve Full access').click()
+    await expect(scanner.getByText(/Approved\./)).toBeVisible()
+    expect((await post(page, 'pair/approve', { approval, role: 'member' })).status()).toBe(410)
+    await expect(joining.getByText(/0 pending · Saved offline/)).toBeVisible({ timeout: 10000 })
+    const { device } = await (await joining.request.get('/api/state')).json()
+    expect(device.role).toBe(role)
+    await button(scanner, 'Done').click()
+    expect((await post(page, 'revoke', { id: device.id })).ok()).toBe(true)
+    expect((await joining.request.get('/api/state')).status()).toBe(401)
+    expect((await post(joining, 'pair/claim', { approval })).status()).toBe(410)
+  }
+  await joining.close()
+  await scanner.close()
   await button(page, 'Add item').click()
   await page.getByLabel('Item name').fill('Limes')
   await page.getByRole('combobox', { name: 'Count in' }).selectOption('item')

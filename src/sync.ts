@@ -5,7 +5,7 @@ import { apply, command, empty, type Action, type Command, type Device, type Sta
 export const preview = import.meta.env.MODE === 'preview'
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number, public bootstrap = false) { super(message) }
+  constructor(message: string, public status: number, public bootstrap = false, public email = false) { super(message) }
 }
 export async function api<T>(path: string, data?: unknown): Promise<T> {
   const response = await fetch('/api/' + path, {
@@ -14,8 +14,8 @@ export async function api<T>(path: string, data?: unknown): Promise<T> {
     signal: AbortSignal.timeout(12000),
   })
   if (!response.ok) {
-    const body = await response.json<{ error: string; bootstrap?: boolean }>()
-    throw new ApiError(body.error, response.status, body.bootstrap)
+    const body = await response.json<{ error: string; bootstrap?: boolean; email?: boolean }>()
+    throw new ApiError(body.error, response.status, body.bootstrap, body.email)
   }
   return response.json<T>()
 }
@@ -72,6 +72,7 @@ export function useSync() {
     return () => clearTimeout(timer)
   }, [recent])
   const [join, setJoin] = useState<boolean>()
+  const [email, setEmail] = useState(false)
   const [error, setError] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const [ready, setReady] = useState(false)
@@ -136,6 +137,7 @@ export function useSync() {
       void warm(latest.state, true).then(setReady).catch(() => setReady(false))
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        setEmail(e.email)
         setJoin(e.bootstrap)
         setSnapshot(undefined)
         setQueue([])
@@ -196,5 +198,5 @@ export function useSync() {
     await renderLocal()
     void sync()
   }
-  return { snapshot, send, queue, recent, online, ready, join, sync, error, setError, discard }
+  return { snapshot, send, queue, recent, online, ready, join, email, sync, error, setError, discard }
 }
