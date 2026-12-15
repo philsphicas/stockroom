@@ -93,11 +93,10 @@ test('shared requests, offline trip, checkout, private photo and display access'
   const post = (p: Page, path: string, data: object) => p.request.post('/api/' + path, { data, headers: { Origin: origin } })
   async function join(role: string) {
     const p = await browser.newPage({ baseURL: origin, viewport: { width: 375, height: 812 }, hasTouch: true })
+    await page.getByLabel('Household access').click()
+    await button(page, 'Add device').click()
+    await expect(page.getByLabel('Permissions')).toHaveValue('member')
     if (role === 'member') {
-      await page.getByLabel('Household access').click()
-      await page.getByLabel('New device name').fill('Phone')
-      await page.getByLabel('Permissions').selectOption(role)
-      await button(page, 'Create one-time code').click()
       const pixels = await page.locator('.pair canvas').evaluate((canvas: HTMLCanvasElement) => {
         const { width, height } = canvas
         const data = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
@@ -114,13 +113,42 @@ test('shared requests, offline trip, checkout, private photo and display access'
       expect(p.url() === `${origin}/`).toBe(true)
       expect((await p.request.get('/api/state')).status()).toBe(401)
     } else {
-      const { code } = await (await post(page, 'invite', { name: role, role })).json()
+      const original = await page.locator('.pair input').inputValue()
+      await page.getByLabel('Permissions').selectOption('display')
+      await expect(page.getByLabel('Permissions')).toHaveValue('display')
+      const code = await page.locator('.pair input').inputValue()
+      expect((await post(p, 'join', { code: original })).status()).toBe(403)
+      await page.getByLabel('Close', { exact: true }).click()
+      await p.addInitScript(() => {
+        const match = window.matchMedia.bind(window)
+        window.matchMedia = query => match(query === '(display-mode: standalone)' ? 'all' : query)
+      })
       await p.goto('/')
+      const manifest = await (await p.request.get('/manifest.webmanifest')).json()
+      expect(manifest).toMatchObject({ start_url: '/', display: 'standalone' })
       await p.getByLabel('One-time invitation code').fill(code)
     }
+    const used = await p.getByLabel('One-time invitation code').inputValue()
     await button(p, 'Join household').click()
     await expect(p.getByText('Requested: 2 rolls')).toBeVisible()
     await settled(p)
+    expect((await post(p, 'join', { code: used })).status()).toBe(403)
+    const enrolled = (await (await p.request.get('/api/state')).json()).device
+    expect(enrolled.role).toBe(role)
+    if (role === 'display') {
+      expect(enrolled.name).toMatch(/^Stockroom app/)
+      expect((await post(p, 'rename', { id: enrolled.id, name: 'HomeView' })).status()).toBe(403)
+      expect((await post(page, 'invite', { replace: enrolled.id, role: 'member' })).status()).toBe(409)
+      await page.getByLabel('Household access').click()
+      await page.locator('.device').filter({ hasText: enrolled.name }).getByText('Rename').click()
+      await page.getByLabel('Device name').fill('HomeView')
+      await button(page, 'Save name').click()
+      await expect(page.locator('.device').filter({ hasText: 'HomeView' }).getByText('Rename')).toBeEnabled()
+      await page.getByLabel('Close', { exact: true }).click()
+      await p.reload()
+      await settled(p)
+      expect((await (await p.request.get('/api/state')).json()).device.name).toBe('HomeView')
+    }
     return p
   }
   const phone = await join('member')

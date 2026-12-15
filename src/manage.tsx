@@ -180,39 +180,73 @@ async function exportData(s: State) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
+type Invitation = { id: string; code: string; expires: number; role: Device['role'] }
 export function Access({ s, device, close }: { s: State; device: Device; close: () => void }) {
   const [devices, setDevices] = useState<(Device & { expires: number | null })[]>([])
-  const [invite, setInvite] = useState<{ code: string; permissions: string }>()
+  const [invite, setInvite] = useState<Invitation>()
+  const [editing, setEditing] = useState<Device>()
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function load() { setDevices(await api('devices')) }
   useEffect(() => { load().catch(e => setError(String(e))) }, [])
-  return <Dialog title="Household access" close={close}>
-    {devices.map(d => <div className="row" key={d.id}><span>{d.name} · {d.role} {d.expires ? '(invited)' : ''}</span>
-      {d.id === device.id ? <small>This browser</small> : <button type="button" onClick={async () => {
-        try { await api('revoke', { id: d.id }); setInvite(undefined); await load() } catch (e) { setError(String(e)) }
-      }}>Revoke</button>}</div>)}
-    <label>New device name<input name="name" required maxLength={60} /></label>
-    <label>Permissions<select name="role"><option value="display">Display · requests only</option><option value="member">Member · full access</option></select></label>
-    <button type="button" onClick={async e => {
-      const form = e.currentTarget.form!
-      if (!form.reportValidity()) return
-      const data = new FormData(form)
-      setError('')
+  useEffect(() => {
+    if (!invite) return
+    let active = true
+    const timer = setInterval(async () => {
       try {
-        const { code } = await api<{ code: string }>('invite', Object.fromEntries(data))
-        setInvite({ code, permissions: data.get('role') === 'member' ? 'Member · full access' : 'Display · requests only' })
-        await load()
-      } catch (e) { setError(String(e)) }
-    }}>Create one-time code</button>
+        const list = await api<typeof devices>('devices')
+        if (!active) return
+        setDevices(list)
+        if (!list.some(d => d.id === invite.id && d.expires === invite.expires)) setInvite(undefined)
+      } catch (e) { if (active) setError(String(e)) }
+    }, 4000)
+    return () => { active = false; clearInterval(timer) }
+  }, [invite])
+  async function issue(role: Device['role']) {
+    setBusy(true)
+    setError('')
+    setInvite(undefined)
+    try {
+      const result = await api<Invitation>('invite', { role, replace: invite?.id })
+      setInvite({ ...result, role })
+    } catch (e) {
+      setError(`${e} Check pending invitations and revoke any unused code before trying again.`)
+    } finally {
+      setBusy(false)
+      load().catch(e => setError(String(e)))
+    }
+  }
+  if (editing) return <Dialog key={editing.id} title="Rename device" close={() => setEditing(undefined)} submit={async data => {
+    await api('rename', { id: editing.id, name: value(data, 'name') })
+    await load()
+  }}>
+    <label>Device name<input name="name" defaultValue={editing.name} maxLength={60} required /></label>
+    <button className="primary">Save name</button>
+  </Dialog>
+  return <Dialog title="Household access" close={close}>
+    {error && <p role="alert">{error}</p>}
+    {!invite && <button type="button" className="primary" disabled={busy} onClick={() => issue('member')}>{busy ? 'Creating code…' : 'Add device'}</button>}
     {invite && <section className="pair">
-      <strong>{invite.permissions}</strong>
-      <p>On the iPhone, open Camera, point it at this code and tap the link. Choose Join household to confirm.</p>
+      <label>Permissions<select value={invite.role} onChange={e => issue(e.target.value === 'display' ? 'display' : 'member')}>
+        <option value="member">Full access</option><option value="display">Requests only (HomeView)</option>
+      </select></label>
+      <small>{invite.role === 'member' ? 'Can manage stock, shopping and household access.' : 'Can view items and manage requests, but cannot change stock.'} Changing permissions replaces this code.</small>
       <QRCodeCanvas value={`${location.origin}/#join=${invite.code}`} size={220} marginSize={4} level="M" aria-label="One-time invitation QR code" />
-      <label>Or enter this code manually at {location.host} within 15 minutes
+      <p>Scan with iPhone Camera, tap the link and choose Join household. This code works once within 15 minutes.</p>
+      <label>Or enter this code in the Home Screen app or at {location.host}
         <input readOnly value={invite.code} onFocus={e => e.target.select()} />
       </label>
     </section>}
+    {devices.map(d => <div className="row device" key={d.id}><span>{d.name || 'Pending invitation'}
+      <small>{d.role === 'member' ? 'Full access' : 'Requests only'}{d.id === device.id ? ' · This browser' : d.expires ? ` · Expires ${new Date(d.expires).toLocaleTimeString()}` : ''}</small></span>
+      {!d.expires && <button type="button" onClick={() => setEditing(d)}>Rename</button>}
+      {d.id !== device.id && <button type="button" disabled={busy} onClick={async () => {
+        try {
+          await api('revoke', { id: d.id, pending: !!d.expires })
+          if (invite?.id === d.id) setInvite(undefined)
+          await load()
+        } catch (e) { setError(String(e)) }
+      }}>Revoke</button>}</div>)}
     <button type="button" onClick={() => exportData(s).catch(e => setError(String(e)))}>Export inventory & photos</button>
-    {error && <p role="alert">{error}</p>}
   </Dialog>
 }

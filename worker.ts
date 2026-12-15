@@ -5,6 +5,7 @@ interface Env { DB: D1Database; PHOTOS?: R2Bucket; LOCAL_DEMO?: string; LAYOUT_T
 const json = (body: unknown, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
 const problem = (error: string, status = 400) => json({ error }, status)
+const deviceName = z.string().trim().min(1).max(60)
 async function digest(token: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
@@ -26,14 +27,14 @@ async function route(req: Request, env: Env) {
   const trial = local && env.LAYOUT_TRIAL === 'true'
   const cookieName = trial ? 'stockroom_trial' : local && env.PHOTO_PREVIEW === 'true' ? 'stockroom_photos' : 'stockroom'
   if (post && path === 'join') {
-    const { code } = z.object({ code: z.string().max(100) }).parse(await req.json())
+    const { code, name } = z.object({ code: z.string().max(100), name: deviceName.default('Web browser') }).parse(await req.json())
     const token = crypto.randomUUID()
     const secret = await digest(token)
     const result = !code && local
       ? await db.prepare(`INSERT INTO devices SELECT ?, 'Local owner', 'member', ?, NULL
           WHERE NOT EXISTS (SELECT 1 FROM devices)`).bind(crypto.randomUUID(), secret).run()
-      : await db.prepare('UPDATE devices SET secret=?, expires=NULL WHERE secret=? AND expires>?')
-          .bind(secret, await digest(code), Date.now()).run()
+      : await db.prepare("UPDATE devices SET secret=?, expires=NULL, name=coalesce(nullif(name,''),?) WHERE secret=? AND expires>?")
+          .bind(secret, name, await digest(code), Date.now()).run()
     if (!result.meta.changes) return problem('Use a new invitation from an enrolled member.', 403)
     return json({}, 200, { 'Set-Cookie': `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}` })
   }
@@ -95,18 +96,33 @@ async function route(req: Request, env: Env) {
     await db.prepare('INSERT OR IGNORE INTO photos (id,jpeg) VALUES (?,?)').bind(id, bytes.buffer).run()
     return json({ id })
   }
-  if (!post && path === 'devices') return json((await db.prepare('SELECT id,name,role,expires FROM devices').all()).results)
+  if (!post && path === 'devices') return json((await db.prepare('SELECT id,name,role,expires FROM devices WHERE expires IS NULL OR expires>?').bind(Date.now()).all()).results)
   if (post && path === 'invite') {
-    const data = z.object({ name: z.string().trim().min(1).max(60), role: z.enum(['member', 'display']) }).parse(await req.json())
+    const { name, role, replace } = z.object({
+      name: deviceName.optional(), role: z.enum(['member', 'display']), replace: z.string().uuid().optional(),
+    }).parse(await req.json())
     const code = crypto.randomUUID()
-    await db.prepare('INSERT INTO devices VALUES (?,?,?,?,?)')
-      .bind(crypto.randomUUID(), data.name, data.role, await digest(code), Date.now() + 900_000).run()
-    return json({ code })
+    const id = replace ?? crypto.randomUUID()
+    const expires = Date.now() + 900_000
+    const secret = await digest(code)
+    const result = replace
+      ? await db.prepare('UPDATE devices SET role=?,secret=?,expires=? WHERE id=? AND expires>?')
+          .bind(role, secret, expires, id, Date.now()).run()
+      : await db.prepare('INSERT INTO devices VALUES (?,?,?,?,?)').bind(id, name ?? '', role, secret, expires).run()
+    if (!result.meta.changes) return problem('Invitation already used, revoked or expired. Check the device list.', 409)
+    return json({ id, code, expires })
+  }
+  if (post && path === 'rename') {
+    const { id, name } = z.object({ id: z.string().uuid(), name: deviceName }).parse(await req.json())
+    const result = await db.prepare('UPDATE devices SET name=? WHERE id=? AND expires IS NULL').bind(name, id).run()
+    if (!result.meta.changes) return problem('Device no longer enrolled.', 409)
+    return json({})
   }
   if (post && path === 'revoke') {
-    const { id } = z.object({ id: z.string().uuid() }).parse(await req.json())
+    const { id, pending } = z.object({ id: z.string().uuid(), pending: z.boolean().optional() }).parse(await req.json())
     if (id === device.id) return problem('Cannot revoke this browser.')
-    await db.prepare('DELETE FROM devices WHERE id=?').bind(id).run()
+    const result = await db.prepare('DELETE FROM devices WHERE id=? AND (?=0 OR expires IS NOT NULL)').bind(id, pending ? 1 : 0).run()
+    if (pending && !result.meta.changes) return problem('Invitation no longer pending. Check the device list.', 409)
     return json({})
   }
   return problem('Unknown endpoint.', 404)

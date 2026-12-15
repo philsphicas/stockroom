@@ -189,6 +189,8 @@ fieldset { margin:0; padding:0; border:0; min-width:0 }
 fieldset>button { margin:8px 8px 0 0 }
 .pair { margin-top:16px; overflow-wrap:anywhere }
 .pair canvas { display:block; margin:auto; max-width:100%; height:auto!important }
+form .device { align-items:center; margin:12px 0; gap:6px; overflow-wrap:anywhere }
+form .device button { flex:none }
 form input[type=checkbox] { display:inline-block; width:20px; height:20px; min-height:0; vertical-align:middle }
 form input[type=file] { padding:8px; height:auto }
 .columns { display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:end }

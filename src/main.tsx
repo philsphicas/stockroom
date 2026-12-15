@@ -15,6 +15,16 @@ function readInvite() {
   history.replaceState(null, '', location.pathname)
   return code
 }
+function browserName() {
+  const ua = navigator.userAgent
+  const platform = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad'
+    : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Macintosh/.test(ua) ? 'Mac'
+    : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : ''
+  const browser = matchMedia('(display-mode: standalone)').matches ? 'Stockroom app'
+    : /Edg(?:e|A|iOS)?\//.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox'
+    : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Web browser'
+  return platform ? `${browser} on ${platform}` : browser
+}
 const compact = matchMedia('(max-width: 1000px)')
 function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -108,11 +118,12 @@ function App() {
     <Warehouse size={44} /><h1>Stockroom</h1>{alert}
     {join !== undefined ? <form onSubmit={async e => {
       e.preventDefault()
-      try { await api('join', { code: value(new FormData(e.currentTarget), 'code') }); location.reload() }
+      try { await api('join', { code: value(new FormData(e.currentTarget), 'code'), name: browserName() }); location.reload() }
       catch (e) { report(e) }
     }}>
       {join ? <p>Set up your first local browser. You can add fictional items or start with empty shelves.</p> :
-        <label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" defaultValue={invitation} /></label>}
+        <><label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} defaultValue={invitation} /></label>
+          <small>Private tabs can lose access and unsynced changes. Join in a regular tab or open Stockroom from your Home Screen and enter the code there.</small></>}
       <button className="primary">{join ? 'Start local household' : 'Join household'}</button>
     </form> : <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button>}
   </main>
