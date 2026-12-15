@@ -47,11 +47,11 @@ test('catalog import protects existing work, matches stable IDs, and never creat
   assert.ok(!priority({ ...i, evidence: { lastPurchase: '2026-02-27' } }, date))
 })
 test('reimport corrects source fields but not manual edits, and stale saves cannot clear a new photo', () => {
-  const row = { costco: '0042', name: 'Fruit', category: 'Pantry', shelf: 'Seen' } as const
+  const row = { costco: '0042', name: 'Fruit', shelf: 'Seen' } as const
   const batch = { type: 'import', revision: 0, rows: [row] } satisfies Action
   const s = run(empty(), batch)
   const [i] = s.items
-  const renamed = run(s, { type: 'save', previous: i.version, initial: null, item: { ...i, name: 'Mixed fruit' } })
+  const renamed = run(s, { type: 'save', previous: i.version, initial: null, item: { ...i, name: 'Mixed fruit', category: 'Other' } })
   const [old] = renamed.items
   const next: Action = { ...batch, rows: [{ ...row, name: 'Other name', category: 'Freezer', photo: crypto.randomUUID() }] }
   const updated = run(renamed, next)
@@ -61,6 +61,35 @@ test('reimport corrects source fields but not manual edits, and stale saves cann
   assert.deepEqual(run(updated, next), updated)
   const huge = Array.from({ length: 900 }, (_, j) => ({ costco: String(j), name: 'X', shelf: '雪'.repeat(400), spec: '雪'.repeat(400) }))
   assert.throws(() => run(empty(), { ...batch, rows: huge }), /storage capacity/)
+})
+test('undo cannot restore an incompatible counting unit after another product joins the group', () => {
+  const { base, i } = setup()
+  const group = 'Sample'
+  const grouped = run(base, { type: 'save', item: { ...i, group }, previous: i.version, initial: null })
+  const changed = run(grouped, { type: 'save', item: { ...i, group, unit: 'can' },
+    previous: grouped.items[0].version, initial: null, keepUnits: true })
+  const second = changed.items[1]
+  const joined = run(changed, { type: 'save', item: { ...second, group }, previous: second.version, initial: null })
+  assert.throws(() => run(joined, { type: 'undo', event: changed.items[0].version }), /same smallest unit/)
+  const legacy = { ...joined, items: [grouped.items[0], ...joined.items.slice(1)] }
+  const third = legacy.items[2]
+  const edited = run(legacy, { type: 'save', item: { ...third, name: 'New name' }, previous: third.version, initial: null })
+  assert.equal(run(edited, { type: 'undo', event: edited.items[2].version }).items[2].name, third.name)
+})
+test('large allocations bound undo bytes and oversized snapshots report a conflict before D1', () => {
+  const rows = Array.from({ length: 1000 }, (_, j) => ({
+    costco: String(j), name: 'Sample', spec: 'x'.repeat(400), shelf: 'y'.repeat(400),
+  }))
+  const catalog = run(empty(), { type: 'import', rows, revision: 0 })
+  const items = catalog.items.map(i => ({ ...i, tracking: 'tracked' as const }))
+  const purchases = items.slice(0, 200).map(i => ({ id: crypto.randomUUID(), item: i.id, amount: 1, store: 'Market' }))
+  const action = { type: 'allocate', rows: purchases.map(p =>
+    ({ purchase: p.id, counted: null, direct: 0, other: 0, request: null })) } as const
+  const result = run({ ...catalog, items, purchases }, action)
+  assert.equal(result.purchases.length, 0)
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) + Buffer.byteLength(JSON.stringify(action)) < 2_000_000)
+  const full = { ...result, items: items.map(i => ({ ...i, aliases: '雪'.repeat(400) })) }
+  assert.throws(() => run(full, { type: 'extra', name: 'Test' }), /storage is full/)
 })
 test('imprecise observations never become exact predictions after pickup, checkout or shelving', () => {
   const { s, i, take } = setup()

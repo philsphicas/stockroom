@@ -72,7 +72,7 @@ Each action has a stable ID. D1 records the event and updates the household snap
 
 If your enrollment expires but browser storage survives, pair again with full access. Changes from the old enrollment appear under **Review conflict** and are not replayed automatically. Check the current inventory and re-enter only missing work before dismissing them.
 
-**Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps reversal data for the latest 25 reversible changes. This single-household design is bounded by D1's row size. Superseded photos are not automatically removed.
+**Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps up to 25 reversible changes within a 400 KB undo budget. Large changes can shorten that history. Checkout and bulk put-away handle up to 200 lines per batch. Superseded photos are not automatically removed.
 
 ## Private catalog import
 
@@ -88,6 +88,10 @@ Use a dedicated Worker and a new D1 database. Keep their configuration in ignore
 
 For the first browser only, run `node scripts/invite-owner.mjs | pbcopy` on a trusted Mac signed into Wrangler. Paste into **One-time invitation code** on the deployed site and choose **Join household** within 15 minutes. Only the code digest is sent to D1. The command refuses to issue another code while an invitation is active or a browser is enrolled. Use **Household access** for subsequent browsers.
 
+**Before merging or deploying this update**, apply D1 migrations through `0004_device_lifetime.sql`. The migration keeps the original devices table compatible with the previous Worker. Existing browsers renew on their first authenticated state refresh after deployment; their existing cookie deadlines still apply until then. Let outstanding invitations from the previous Worker expire (15 minutes) before relying on issuer revocation. New invitations are revoked with their issuer; already enrolled browsers remain independent.
+
+**Operator recovery:** First try email sign-in or another full browser. If all full browsers are inaccessible and email is unavailable, the database operator must verify the household and back up D1 before continuing. In the private D1 console for that household, revoke all browser access by clearing `pairing` and then `devices` (delete rows, not tables). This signs out every browser and cancels outstanding invitations. Do not clear the household, events, photos, or browser storage. Confirm the devices list is empty, then run the first-browser procedure above. Re-enroll the other browsers and reconcile pending work from their previous enrollments.
+
 Enrollment, offline actions and cached data are specific to each hostname. When adding a custom domain, keep the previous address working. Sync pending changes there, create an invitation and enter its code on the new site. The QR opens the hostname that issued it.
 
 ### Optional email sign-in
@@ -96,7 +100,7 @@ Apply migration `0003_sign_in.sql` before deploying this version. In Cloudflare 
 
 In the private D1 console, set `INSERT INTO email_login (origin,issuer,audience) VALUES ('https://your-host','https://your-team.cloudflareaccess.com','your-application-AUD');` using the exact origin and issuer without trailing slashes. The Worker verifies the signed identity, issuer, application audience and expiry. Access is the sole email allowlist. Do not reuse the application for any other purpose or put member addresses in source, build variables or previews.
 
-To change who can sign in, edit that application's **Policies → Allow → Include → Emails** and save. Adding a member needs no deploy. When removing someone, also revoke their Access session and use **Household access → Revoke** for their enrolled browsers. Each Stockroom cookie lasts up to one year independently of Access. Revocation takes effect on the next connection; it cannot erase existing offline copies.
+To change who can sign in, edit that application's **Policies → Allow → Include → Emails** and save. Adding a member needs no deploy. When removing someone, also revoke their Access session and use **Household access → Revoke** for their enrolled browsers. Active browsers renew their one-year cookie and server deadline on a successful state refresh at most once per day. Revocation takes effect on the next connection; it cannot erase existing offline copies.
 
 ### Cloudflare Workers Builds
 

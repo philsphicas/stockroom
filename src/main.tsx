@@ -4,9 +4,9 @@ import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings,
 import { available, categories, exact, plan, requestFor, substitutes, type Action, type Command, type Item, type Need, type State } from './model'
 import { tracked, undecided } from './catalog'
 import { Review } from './review'
-import { api, preview, useSync } from './sync'
+import { preview, useSync } from './sync'
 import { Access, ItemForm } from './manage'
-import { Approve, readApproval, SignIn } from './signin'
+import { Approve, joinHousehold, readApproval, SignIn } from './signin'
 import { Inventory, Observation, observation, packaging } from './counting'
 import { PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
@@ -87,7 +87,7 @@ function receipt(s: State, cmd: Command) {
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
 function App() {
-  const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard } = useSync()
+  const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot } = useSync()
   const [small, setSmall] = useState(compact.matches)
   const [invitation, setInvitation] = useState(readInvite)
   const [emailFailed] = useState(location.hash === '#email-failed')
@@ -107,6 +107,7 @@ function App() {
   const [filter, setFilter] = useState('All items')
   const bar = useRef<HTMLInputElement>(null)
   const taking = useRef(new Set<string>())
+  const requesting = useRef(new Set<string>())
   const close = () => open(undefined)
   function show(hash: string) {
     history.replaceState(null, '', location.pathname + location.search + hash)
@@ -146,7 +147,7 @@ function App() {
     {emailFailed && <p role="alert">Email sign-in could not be verified. Please try again.</p>}
     {join === undefined ? <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button> :
       join ? <><p>Set up your first local browser. You can add fictional items or start with empty shelves.</p>
-        <button className="primary" onClick={() => api('join', { code: '' }).then(() => location.reload()).catch(report)}>Start local household</button></> :
+        <button className="primary" onClick={() => joinHousehold('').then(() => location.reload()).catch(report)}>Start local household</button></> :
       <SignIn name={browserName()} email={email} approval={approval} invitation={invitation}
         cancel={cancelApproval} report={report} />}
     {join === false && <small>Private tabs can lose access and unsynced changes. Use a regular tab or open Stockroom from your Home Screen.</small>}
@@ -302,8 +303,13 @@ function App() {
           <div className="grid" id="grid">{shown.map(i => {
             const r = requestFor(s, i)
             return <article className={'tile' + (r ? ' selected' : '')} key={i.id}>
-              <button className="request" onClick={() => r ? open({ kind: 'request', i, r }) :
-                action({ type: 'request', item: i.id, amount: i.usual, note: '', unitRevision: i.unitRevision })}>
+              <button className="request" onClick={async () => {
+                if (r) return open({ kind: 'request', i, r })
+                if (requesting.current.has(i.id)) return
+                requesting.current.add(i.id)
+                try { await action({ type: 'request', item: i.id, amount: i.usual, note: '', unitRevision: i.unitRevision }) }
+                finally { requesting.current.delete(i.id) }
+              }}>
                 <Picture i={i} />
                 {r && <span className="picked"><Check size={16} /></span>}
                 <span className="itemName">{i.name}</span>
@@ -336,7 +342,7 @@ function App() {
       {counting ? <Inventory s={s} send={send} close={() => show('')} /> : shopping ? <>
         {putAway}
         <label className="search"><Search size={18} /><input type="search" aria-label="Search shopping" placeholder="Search shopping" value={shopQuery} onChange={e => searchShop(e.target.value)} /></label>
-        <Shopping s={s} send={send} query={shopQuery} />
+        <Shopping s={s} send={send} query={shopQuery} cartSnapshot={cartSnapshot} />
       </> : <div className="request-list">{requests()}</div>}
       {feedback}
     </Sheet>}

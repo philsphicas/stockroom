@@ -76,7 +76,7 @@ export function Picture({ i }: { i: Item }) {
   const illustration = illustrations.get(i.name)
   if (illustration) return <span className="picture sample" aria-hidden="true"
     style={{ background: `hsl(${illustration.codePointAt(0)! * 47 % 360} 48% 89%)` }}>{illustration}</span>
-  const palette = colors[i.name]
+  const palette = Object.hasOwn(colors, i.name) ? colors[i.name] : undefined
   if (!palette) return <span className="picture"><Box size={58} strokeWidth={1.2} /></span>
   const [bg, ink] = palette
   return <svg className="picture" viewBox="0 0 200 135" style={{ background: bg }} aria-hidden="true">

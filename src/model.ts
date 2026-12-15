@@ -46,8 +46,9 @@ const item = z.object({
   .refine(i => new Set(i.options.map(o => o.store.toLowerCase())).size === i.options.length, 'Duplicate store')
 const allocation = z.object({ purchase: id, counted: id.nullable(), direct: count, other: count, request: id.nullable() })
 const line = z.object({ item: id.nullable(), extra: id.nullable(), store: text, size: qty, packs: qty, unitRevision: id.optional() })
+export const batchLimit = 200
 export const command = z.object({
-  id, action: z.discriminatedUnion('type', [
+  id, observedAt: z.number().int().nonnegative().safe().optional(), action: z.discriminatedUnion('type', [
     z.object({ type: z.literal('save'), item, previous: id.nullable(), initial: count.nullable(), precision: precision.optional(), keepUnits: z.literal(true).optional() }),
     z.object({ type: z.literal('import'), revision: z.number().int().nonnegative(), rows: catalogRows }),
     z.object({ type: z.literal('review'), item: id, previous: id, decision: z.enum(['have', 'out', 'catalog', 'later', 'tracked', 'review']) }),
@@ -60,8 +61,8 @@ export const command = z.object({
       substituteFor: z.object({ item: id, group: text, unitRevision: id.optional() }).optional() }),
     z.object({ type: z.literal('extra'), name: text }),
     z.object({ type: z.literal('remove'), extra: id }),
-    z.object({ type: z.literal('buy'), lines: z.array(line).min(1).max(200) }),
-    z.object({ type: z.literal('allocate'), rows: z.array(allocation).min(1).max(200) }),
+    z.object({ type: z.literal('buy'), lines: z.array(line).min(1).max(batchLimit) }),
+    z.object({ type: z.literal('allocate'), rows: z.array(allocation).min(1).max(batchLimit) }),
     z.object({ type: z.literal('undo'), event: id }),
     z.object({ type: z.literal('demo'), withRequests: z.boolean().optional() }),
   ]),
@@ -136,6 +137,31 @@ function diff(before: Lists, after: Lists) {
 export function allowed(role: Device['role'], a: Action) {
   return role === 'member' || ['request', 'edit', 'clear', 'undo'].includes(a.type)
 }
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
+function boundHistory(s: State, action: Action) {
+  // The D1 event row briefly contains both the action and the resulting snapshot.
+  // Imports persist a fixed-size digest instead of the source rows.
+  const remaining = 2_000_000 - bytes({ ...s, undo: [] }) - (action.type === 'import' ? 128 : bytes(action))
+  requireThat(remaining >= 0, 'Household storage is full. Reduce the batch or catalog size before retrying.')
+  let budget = Math.min(remaining, 400_000)
+  let keep = 0
+  for (const entry of s.undo.slice(-25).reverse()) {
+    budget -= bytes(entry) + 1
+    if (budget < 0) break
+    keep++
+  }
+  s.undo = s.undo.slice(s.undo.length - keep)
+  return s
+}
+function checkGroups(items: Item[], previous: Item[]) {
+  const prior = new Map(previous.map(i => [i.id, i]))
+  for (const i of items) if (i.group) {
+    const old = prior.get(i.id)
+    if (old?.group === i.group && baseUnit(old) === baseUnit(i)) continue
+    requireThat(!items.some(x => x.group === i.group && baseUnit(x) !== baseUnit(i)),
+      'Interchangeable products must use the same smallest unit.')
+  }
+}
 export function apply(base: State, cmd: Command, device: Device, now: number): State {
   const { action: a, id } = cmd
   requireThat(allowed(device.role, a), 'This display can only manage requests.')
@@ -158,7 +184,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
     i.stock = kind === 'out' ? 0 : amount
     i.precision = kind === 'exact' && !amount ? 'out' : kind
     i.counted = id
-    i.verified = kind === 'unknown' ? null : now
+    i.verified = kind === 'unknown' ? null : Math.min(cmd.observedAt ?? now, now)
     i.check = false
     touch(i)
   }
@@ -174,7 +200,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
     case 'import':
       try { mergeCatalog(s, a.rows, id, now) }
       catch (e) { throw new Conflict(String(e)) }
-      return s
+      return boundHistory(s, a)
     case 'review': {
       const i = active(a.item)
       requireThat(i.version === a.previous, 'Item changed. Review the latest details.')
@@ -218,10 +244,6 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
     case 'save': {
       const old = s.items.find(i => i.id === a.item.id)
       requireThat((old?.version ?? null) === a.previous, 'Item changed. Review the latest details.')
-      if (a.item.group) {
-        requireThat(!s.items.some(x => x.id !== a.item.id && x.group === a.item.group && baseUnit(x) !== baseUnit(a.item)),
-          'Interchangeable products must use the same smallest unit.')
-      }
       if (old) {
         requireThat(!old.archived, 'Restore the archived item first.')
         requireThat(!old.evidence || old.costco === a.item.costco, 'Imported evidence belongs to the original product number.')
@@ -232,7 +254,10 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
           old.unitRevision = id
         }
         if (old.evidence?.managed) {
-          old.evidence.managed = old.evidence.managed.filter(k => (old[k] ?? '') === (a.item[k] ?? ''))
+          old.evidence.managed = old.evidence.managed.filter(k => {
+            const fallback = k === 'category' ? 'Other' : ''
+            return (old[k] ?? fallback) === (a.item[k] ?? fallback)
+          })
         }
         Object.assign(old, a.item)
         touch(old)
@@ -241,6 +266,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         if (a.initial !== null || a.precision) observe(i, a.initial, a.precision ?? 'exact')
         s.items.push(i)
       }
+      checkGroups(s.items, base.items)
       break
     }
     case 'count': {
@@ -345,13 +371,13 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         requireThat(s.requests.filter(x => x.item === r.item).length === 1, 'A replacement request exists.')
       }
       for (const p of s.purchases) currentUnit(p.item, p.unitRevision)
+      checkGroups(s.items, base.items)
       s.undo.splice(s.undo.indexOf(u), 1)
-      return s
+      return boundHistory(s, a)
     }
   }
   s.undo.push({ event: id, device: device.id, changes: structuredClone(diff(base, s)) })
-  s.undo = s.undo.slice(-25)
-  return s
+  return boundHistory(s, a)
 }
 
 // Keep child IDs stable when replaying a queued checkout offline.

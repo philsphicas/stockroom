@@ -149,7 +149,7 @@ form .row>*{min-width:0}
 .level button{margin-bottom:12px;color:var(--muted)}
 .defaults{border-top:1px solid var(--line)}
 .defaults label{margin-bottom:8px}
-form input::placeholder{color:var(--muted);opacity:1}
+input::placeholder{color:var(--muted);opacity:1}
 @media(max-width:480px){.level{gap:0 4px}.level select{padding-left:8px;padding-right:24px;background-position:right 6px center}.defaults.row{display:block}.defaults label{margin:12px 0}}
 .itemName,.entry h3,.buy h3{overflow-wrap:anywhere}
 img.product{object-fit:contain;mix-blend-mode:multiply}

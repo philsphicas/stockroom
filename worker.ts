@@ -21,6 +21,7 @@ async function read(db: D1Database) {
 }
 async function route(req: Request, env: Env) {
   const url = new URL(req.url)
+  if (!url.pathname.startsWith('/api/')) return problem('Unknown endpoint.', 404)
   const path = url.pathname.slice(5)
   const db = env.DB
   const post = req.method === 'POST'
@@ -43,7 +44,11 @@ async function route(req: Request, env: Env) {
     const name = cookie('__Host-stockroom_login')
     const headers = new Headers({ 'Cache-Control': 'no-store', Location: '/#email-failed' })
     headers.append('Set-Cookie', '__Host-stockroom_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0')
-    if (name && config && assertion && await verifyMember(assertion, config)) {
+    const verified = name && config && assertion && await verifyMember(assertion, config).catch(() => {
+      console.error('Email identity verification unavailable.')
+      return false
+    })
+    if (name && verified) {
       const token = crypto.randomUUID()
       await db.prepare("INSERT INTO devices VALUES (?,?,'member',?,NULL)")
         .bind(crypto.randomUUID(), deviceName.parse(decodeURIComponent(name)), await digest(token)).run()
@@ -52,31 +57,48 @@ async function route(req: Request, env: Env) {
     }
     return new Response(null, { status: 303, headers })
   }
-  if (post && path === 'join') {
+  const token = cookie(cookieName)
+  const enrollment = token && await db.prepare('SELECT id,name,role,valid_until FROM active_devices WHERE secret=?')
+    .bind(await digest(token)).first<Device & { valid_until: number }>()
+  const device = enrollment && { id: enrollment.id, name: enrollment.name, role: enrollment.role }
+  if (post && (path === 'join/start' || path === 'join')) {
     const { code, name } = z.object({ code: z.string().max(100), name: deviceName.default('Web browser') }).parse(await req.json())
-    const token = crypto.randomUUID()
+    const invalid = () => problem('Use a new invitation from an enrolled member.', 403)
+    if (device) return path === 'join/start' ? json({ joined: true }) : invalid()
+    if (path === 'join/start') {
+      const claim = crypto.randomUUID()
+      if (code || !local) {
+        const result = await db.prepare(`INSERT OR REPLACE INTO join_claims
+          SELECT id,? FROM devices WHERE secret=? AND expires>?`)
+          .bind(await digest(claim), await digest(code), Date.now()).run()
+        if (!result.meta.changes) return invalid()
+      }
+      return json({ joined: false }, 200, { 'Set-Cookie': session(claim) })
+    }
+    if (!token || req.headers.get('X-Stockroom-Snapshot') !== '2')
+      return problem('Close all Stockroom tabs and reopen online before using this invitation. Keep site data intact.', 403)
     const secret = await digest(token)
     const result = !code && local
       ? await db.prepare(`INSERT INTO devices SELECT ?, 'Local owner', 'member', ?, NULL
           WHERE NOT EXISTS (SELECT 1 FROM devices)`).bind(crypto.randomUUID(), secret).run()
-      : await db.prepare("UPDATE devices SET secret=?, expires=NULL, name=coalesce(nullif(name,''),?) WHERE secret=? AND expires>?")
-          .bind(secret, name, await digest(code), Date.now()).run()
-    if (!result.meta.changes) return problem('Use a new invitation from an enrolled member.', 403)
-    return json({}, 200, { 'Set-Cookie': session(token) })
+      : await db.prepare(`UPDATE devices SET secret=?, expires=NULL, name=coalesce(nullif(name,''),?)
+          WHERE secret=? AND expires>? AND id=(SELECT invitation FROM join_claims WHERE claim=?)`)
+          .bind(secret, name, await digest(code), Date.now(), secret).run()
+    if (!result.meta.changes) return invalid()
+    return json({})
   }
-  const token = cookie(cookieName)
-  const device = token && await db.prepare('SELECT id,name,role FROM devices WHERE secret=? AND expires IS NULL')
-    .bind(await digest(token)).first<Device>()
   if (post && path === 'pair/start' && !device) {
     const { name } = z.object({ name: deviceName }).parse(await req.json())
     const approval = crypto.randomUUID()
     const claim = crypto.randomUUID()
     const expires = Date.now() + 600_000
-    await db.batch([
+    const [, inserted] = await db.batch([
       db.prepare('DELETE FROM pairing WHERE expires<=?').bind(Date.now()),
-      db.prepare('INSERT INTO pairing (approval,claim,name,expires) VALUES (?,?,?,?)')
+      db.prepare(`INSERT INTO pairing (approval,claim,name,expires)
+        SELECT ?,?,?,? WHERE (SELECT count(*) FROM pairing)<32`)
         .bind(await digest(approval), await digest(claim), name, expires),
     ])
+    if (!inserted.meta.changes) return problem('Too many pending sign-ins. Try again in ten minutes.', 429)
     // Activate this cookie only after approval. Losing the final poll response
     // cannot strand an enrollment whose cookie never reached the browser.
     return json({ approval, expires }, 200, { 'Set-Cookie': session(claim) })
@@ -87,7 +109,9 @@ async function route(req: Request, env: Env) {
     const key = await digest(token)
     const code = await digest(approval)
     if (path === 'pair/cancel') {
-      await db.prepare('DELETE FROM pairing WHERE claim=? AND approval=?').bind(key, code).run()
+      const canceled = await db.prepare('DELETE FROM pairing WHERE claim=? AND approval=?').bind(key, code).run()
+      if (!canceled.meta.changes && await db.prepare('SELECT 1 FROM active_devices WHERE secret=?').bind(key).first())
+        return problem('Sign-in already completed. Reload to see the enrolled device.', 409)
       return json({})
     }
     if (device) return problem('Already signed in. Reload this page.', 409)
@@ -97,7 +121,7 @@ async function route(req: Request, env: Env) {
     if (!row.role) return json({ joined: false })
     const [insert] = await db.batch([
       db.prepare(`INSERT INTO devices SELECT ?,name,role,claim,NULL FROM pairing
-        WHERE claim=? AND expires>? AND role IS NOT NULL`).bind(crypto.randomUUID(), key, Date.now()),
+        WHERE claim=? AND expires>? AND role IS NOT NULL AND approver IN (SELECT id FROM active_devices WHERE role='member')`).bind(crypto.randomUUID(), key, Date.now()),
       db.prepare('DELETE FROM pairing WHERE claim=?').bind(key),
     ])
     if (!insert.meta.changes) return pairUnavailable()
@@ -107,6 +131,8 @@ async function route(req: Request, env: Env) {
     const bootstrap = local && !await db.prepare('SELECT id FROM devices LIMIT 1').first()
     return json({ error: 'Enrollment required.', bootstrap, email: !!await access() }, 401)
   }
+  const expected = req.headers.get('X-Stockroom-Device')
+  if (expected && expected !== device.id) return problem('Enrollment changed. Refresh before continuing.', 412)
   const outdated = (state: State) => req.headers.get('X-Stockroom-Snapshot') !== '2' &&
     state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
   const update = () => problem('Stockroom has changed. Close all Stockroom tabs and reopen online to sync pending work. Do not clear site data.', 426)
@@ -122,9 +148,16 @@ async function route(req: Request, env: Env) {
         .bind(id, device.id, now, JSON.stringify(action), JSON.stringify(state)).run()
       return json({ ...await read(db), device })
     }
+    const until = Date.now() + 31536000000
+    if (enrollment.valid_until < until - 86400000) {
+      const renewed = await db.prepare(`UPDATE device_sessions SET valid_until=?
+        WHERE device=? AND valid_until>?`).bind(until, device.id, Date.now()).run()
+      if (!renewed.meta.changes) return problem('Enrollment expired. Sign in again.', 401)
+      return json({ ...snapshot, device }, 200, { 'Set-Cookie': session(token!) })
+    }
     return json({ ...snapshot, device })
   }
-  if (!post && /^photos\/[a-f0-9-]{36}$/.test(path)) {
+  if (!post && /^photos\/[a-fA-F0-9-]{36}$/.test(path)) {
     const legacy = await env.PHOTOS?.get(path)
     const jpeg = !legacy && await db.prepare('SELECT jpeg FROM photos WHERE id=?').bind(path.slice(7)).first<number[]>('jpeg')
     const body = legacy?.body ?? (jpeg && new Uint8Array(jpeg))
@@ -161,17 +194,18 @@ async function route(req: Request, env: Env) {
       const revision = snapshot.revision + 1
       const result = await db.prepare(`INSERT INTO events (id,device,created,action,revision,result)
         SELECT ?,?,?,?,?,? WHERE (SELECT revision FROM household WHERE id=1)=?
-        AND EXISTS (SELECT 1 FROM devices WHERE id=?)`)
+        AND EXISTS (SELECT 1 FROM active_devices WHERE id=?)`)
         .bind(cmd.id, device.id, now, action, revision, JSON.stringify(state), snapshot.revision, device.id).run()
       if (result.meta.changes) return json({ state, revision, device })
     }
     return problem('Busy. Retrying shortly.', 503)
   }
   if (device.role !== 'member') return problem('Members only.', 403)
+  const member = `EXISTS (SELECT 1 FROM active_devices WHERE id=? AND role='member')`
   if (post && path === 'pair/approve') {
     const input = z.object({ approval: z.string().uuid(), role }).parse(await req.json())
     const result = await db.prepare(`UPDATE pairing SET role=?,approver=? WHERE approval=? AND role IS NULL AND expires>?
-      AND EXISTS (SELECT 1 FROM devices WHERE id=? AND role='member')`)
+      AND ${member}`)
       .bind(input.role, device.id, await digest(input.approval), Date.now(), device.id).run()
     return result.meta.changes ? json({}) : pairUnavailable()
   }
@@ -184,7 +218,8 @@ async function route(req: Request, env: Env) {
     await db.prepare('INSERT OR IGNORE INTO photos (id,jpeg) VALUES (?,?)').bind(id, bytes.buffer).run()
     return json({ id })
   }
-  if (!post && path === 'devices') return json((await db.prepare('SELECT id,name,role,expires FROM devices WHERE expires IS NULL OR expires>?').bind(Date.now()).all()).results)
+  if (!post && path === 'devices') return json((await db.prepare(`SELECT id,name,role,expires FROM active_devices
+    UNION ALL SELECT id,name,role,expires FROM devices WHERE expires>?`).bind(Date.now()).all()).results)
   if (post && path === 'invite') {
     const { name, role, replace } = z.object({
       name: deviceName.optional(), role: z.enum(['member', 'display']), replace: z.string().uuid().optional(),
@@ -193,24 +228,27 @@ async function route(req: Request, env: Env) {
     const id = replace ?? crypto.randomUUID()
     const expires = Date.now() + 900_000
     const secret = await digest(code)
-    const result = replace
-      ? await db.prepare('UPDATE devices SET role=?,secret=?,expires=? WHERE id=? AND expires>?')
-          .bind(role, secret, expires, id, Date.now()).run()
-      : await db.prepare('INSERT INTO devices VALUES (?,?,?,?,?)').bind(id, name ?? '', role, secret, expires).run()
+    const issue = replace
+      ? db.prepare(`UPDATE devices SET role=?,secret=?,expires=? WHERE id=? AND expires>? AND ${member}`)
+          .bind(role, secret, expires, id, Date.now(), device.id)
+      : db.prepare(`INSERT INTO devices SELECT ?,?,?,?,? WHERE ${member}`).bind(id, name ?? '', role, secret, expires, device.id)
+    const [result] = await db.batch([issue, db.prepare(`INSERT OR REPLACE INTO invitation_issuers
+      SELECT id,? FROM devices WHERE id=? AND secret=? AND expires IS NOT NULL`).bind(device.id, id, secret)])
     if (!result.meta.changes) return problem('Invitation already used, revoked or expired. Check the device list.', 409)
     return json({ id, code, expires })
   }
   if (post && path === 'rename') {
     const { id, name } = z.object({ id: z.string().uuid(), name: deviceName }).parse(await req.json())
-    const result = await db.prepare('UPDATE devices SET name=? WHERE id=? AND expires IS NULL').bind(name, id).run()
+    const result = await db.prepare(`UPDATE devices SET name=? WHERE id=? AND expires IS NULL AND ${member}`).bind(name, id, device.id).run()
     if (!result.meta.changes) return problem('Device no longer enrolled.', 409)
     return json({})
   }
   if (post && path === 'revoke') {
     const { id, pending } = z.object({ id: z.string().uuid(), pending: z.boolean().optional() }).parse(await req.json())
     if (id === device.id) return problem('Cannot revoke this browser.')
-    const result = await db.prepare('DELETE FROM devices WHERE id=? AND (?=0 OR expires IS NOT NULL)').bind(id, pending ? 1 : 0).run()
+    const result = await db.prepare(`DELETE FROM devices WHERE id=? AND (?=0 OR expires IS NOT NULL) AND ${member}`).bind(id, pending ? 1 : 0, device.id).run()
     if (pending && !result.meta.changes) return problem('Invitation no longer pending. Check the device list.', 409)
+    if (!result.meta.changes) return problem('Enrollment changed. Refresh the device list.', 409)
     return json({})
   }
   return problem('Unknown endpoint.', 404)

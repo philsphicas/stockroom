@@ -11,9 +11,9 @@ async function scan(p: Page) {
     const data = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
     return { width, height, gray: Array.from(data.filter((_, j) => j % 4 === 0)) }
   })
-  const { QRCodeReader, BinaryBitmap, HybridBinarizer, RGBLuminanceSource } = await import('@zxing/library')
+  const { QRCodeReader, BinaryBitmap, HybridBinarizer, RGBLuminanceSource, DecodeHintType } = await import('@zxing/library')
   const source = new RGBLuminanceSource(Uint8ClampedArray.from(pixels.gray), pixels.width, pixels.height)
-  return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText()
+  return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source)), new Map([[DecodeHintType.PURE_BARCODE, true]])).getText()
 }
 async function checkRequestPosition(p: Page) {
   const tile = p.locator('.request').filter({ hasText: 'Chocolate' })
@@ -133,6 +133,10 @@ test('shared requests, offline trip, checkout, private photo and display access'
       await p.getByLabel('One-time invitation code').fill(code)
     }
     const used = await p.getByLabel('One-time invitation code').inputValue()
+    if (role === 'member') await p.route('**/api/join', async route => {
+      expect((await route.fetch()).ok()).toBe(true)
+      await route.abort()
+    }, { times: 1 })
     await button(p, 'Join household').click()
     await expect(p.getByText('Requested: 2 rolls')).toBeVisible()
     await settled(p)
@@ -156,6 +160,12 @@ test('shared requests, offline trip, checkout, private photo and display access'
     return p
   }
   const phone = await join('member')
+  const different = (await (await page.request.get('/api/state')).json()).device.id
+  const mismatch = await phone.request.post('/api/actions', {
+    headers: { Origin: origin, 'X-Stockroom-Device': different },
+    data: { id: crypto.randomUUID(), action: { type: 'extra', name: 'Wrong enrollment' } },
+  })
+  expect(mismatch.status()).toBe(412)
   await checkRequestPosition(phone)
   await fits(phone)
   await phone.screenshot({ path: info.outputPath('phone.png') })
@@ -251,6 +261,13 @@ test('shared requests, offline trip, checkout, private photo and display access'
   const cmd = { id: crypto.randomUUID(), action: { type: 'extra', name: 'Test purchase' } }
   const responses = await Promise.all([post(phone, 'actions', cmd), post(phone, 'actions', cmd)])
   for (const response of responses) expect((await response.json()).state.extras).toHaveLength(1)
+  await phone.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await phone.locator('.line').filter({ hasText: 'Test purchase' }).getByText('Add to cart').click()
+  await button(phone, 'Cart (1)').click()
+  expect((await post(page, 'actions', { id: crypto.randomUUID(), action: { type: 'remove', extra: cmd.id } })).ok()).toBe(true)
+  await phone.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await expect(button(phone, 'Cart (0)')).toBeVisible()
+  await expect(phone.getByText(/Removed one-off purchases/)).toBeVisible()
   const read = async () => (await (await phone.request.get('/api/state')).json()).state
   const item = (await read()).items[0]
   const take = { id: crypto.randomUUID(), action: { type: 'take', item: item.id, request: null, amount: 1, counted: item.counted } }
@@ -291,11 +308,25 @@ test('shared requests, offline trip, checkout, private photo and display access'
   await paper(phone).getByText('I took 2 rolls').tap()
   await expect(phone.getByText(/1 pending/)).toBeVisible()
   const shared = (await (await page.request.get('/api/state')).json()).state
-  expect((await post(page, 'actions', { id: crypto.randomUUID(), action: {
-    type: 'count', item: item.id, previous: shared.items[0].version, amount: 12,
-  } })).ok()).toBe(true)
+  await phone.exposeFunction('countBeforePickup', async () => {
+    expect((await post(page, 'actions', { id: crypto.randomUUID(), action: {
+      type: 'count', item: item.id, previous: shared.items[0].version, amount: 12,
+    } })).ok()).toBe(true)
+  })
+  await phone.evaluate(() => {
+    const original = window.fetch
+    window.fetch = async (url, options) => {
+      if (url === '/api/actions') {
+        window.fetch = original
+        if (!('countBeforePickup' in window) || typeof window.countBeforePickup !== 'function') throw new Error('Missing count hook')
+        await window.countBeforePickup()
+      }
+      return original(url, options)
+    }
+  })
   await phone.context().setOffline(false)
   await expect(phone.getByText('Review conflict')).toBeVisible()
+  await expect(paper(phone)).toContainText('12 rolls in stock')
   expect((await read()).items[0].stock).toBe(12)
   await phone.getByText('Review conflict').click()
   await button(phone, 'Dismiss unsent change').click()
@@ -329,9 +360,15 @@ test('shared requests, offline trip, checkout, private photo and display access'
     expect((await post(page, 'pair/approve', { approval, role: 'member' })).status()).toBe(410)
     await expect(joining.getByText(/0 pending · Saved offline/)).toBeVisible({ timeout: 10000 })
     const { device } = await (await joining.request.get('/api/state')).json()
+    expect((await post(joining, 'pair/cancel', { approval })).status()).toBe(409)
+    const invitation = role === 'member' ? await (await post(joining, 'invite', { role: 'display' })).json() : undefined
     expect(device.role).toBe(role)
     await button(scanner, 'Done').click()
     expect((await post(page, 'revoke', { id: device.id })).ok()).toBe(true)
+    if (invitation) {
+      const list = await (await page.request.get('/api/devices')).json()
+      expect(list.map((d: { id: string }) => d.id)).not.toContain(invitation.id)
+    }
     expect((await joining.request.get('/api/state')).status()).toBe(401)
     expect((await post(joining, 'pair/claim', { approval })).status()).toBe(410)
   }
@@ -353,6 +390,18 @@ test('shared requests, offline trip, checkout, private photo and display access'
   await page.context().setOffline(false)
   await settled(page)
   const imagePath = await page.locator('img.picture').getAttribute('src')
+  const upper = crypto.randomUUID().toUpperCase()
+  const image = await (await page.request.get(imagePath!)).body()
+  expect((await page.request.post(`/api/photos?id=${upper}`, {
+    headers: { Origin: origin, 'Content-Type': 'image/jpeg' }, data: image,
+  })).ok()).toBe(true)
+  expect((await page.request.get(`/api/photos/${upper}`)).ok()).toBe(true)
+  await page.getByLabel('Edit Limes').click()
+  await page.getByLabel('Item name').fill('')
+  await button(page, 'Save item').click()
+  await expect(page.getByLabel('Edit Unidentified item')).toBeVisible()
+  await settled(page)
+  expect(await page.locator('img.picture').getAttribute('src')).toBe(imagePath)
   expect((await page.request.get(imagePath!)).headers()['content-type']).toBe('image/jpeg')
   await expect.poll(() => page.locator('img.picture').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
   await expect.poll(() => page.evaluate(async () => (await (await caches.open('photos')).keys()).length)).toBe(1)

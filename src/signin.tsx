@@ -4,6 +4,18 @@ import { api, ApiError } from './sync'
 
 type Pair = { approval: string; expires: number }
 
+export async function joinHousehold(code: string, name?: string) {
+  const { joined } = await api<{ joined: boolean }>('join/start', { code })
+  if (joined) return
+  try { await api('join', { code, name }) }
+  catch (error) {
+    if (error instanceof ApiError) throw error
+    // A lost response may follow a committed enrollment. Check before asking for another invitation.
+    try { await api('state') }
+    catch { throw new Error('Reconnect and reload to check whether you joined before trying again.') }
+  }
+}
+
 export function readApproval() {
   const hash = location.hash
   if (!hash.startsWith('#approve=') && hash !== '#signed-in' && hash !== '#email-failed') return ''
@@ -76,7 +88,11 @@ function Waiting({ pair, close }: { pair: Pair; close: () => void }) {
       await api('pair/cancel', { approval: pair.approval })
       sessionStorage.removeItem('pair')
       close()
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        sessionStorage.removeItem('pair')
+        return location.reload()
+      }
       setMessage('Could not cancel. Reconnect and try again or wait for the code to expire.')
     }
   }
@@ -133,7 +149,7 @@ export function SignIn({ name, email, approval, cancel, report, invitation }: {
       const code = String(new FormData(e.currentTarget).get('code')).trim()
       setBusy(true)
       try {
-        await api('join', { code, name })
+        await joinHousehold(code, name)
         saveApproval()
         if (approval) history.replaceState(null, '', '/#signed-in')
         location.reload()

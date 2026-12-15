@@ -41,6 +41,33 @@ test('fresh signed-out browser can sign in after a closing connection on startup
   expect(errors).toEqual([])
 })
 
+test('non-JSON responses retain the HTTP status and network interruptions recover without a technical alert', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = window.fetch
+    window.fetch = async (url, options) => {
+      if (url === '/api/state') {
+        const failure = sessionStorage.getItem('failure')
+        if (failure === 'html') return new Response('<html>Unavailable</html>', { status: 503 })
+        if (failure) throw new DOMException('Interrupted', failure)
+      }
+      return original(url, options)
+    }
+    sessionStorage.setItem('failure', 'html')
+  })
+  await page.goto('/')
+  await expect(page.getByRole('alert')).toContainText('503')
+  await page.getByText('Dismiss').click()
+  for (const name of ['TimeoutError', 'AbortError']) {
+    await page.evaluate(value => sessionStorage.setItem('failure', value), name)
+    await page.getByText('Offline · retry connection').click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  }
+  await page.evaluate(() => sessionStorage.removeItem('failure'))
+  await page.getByText('Offline · retry connection').click()
+  await expect(page.getByText('Start local household')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('initial inventory counts nested packages offline and syncs once', async ({ page, context }, info) => {
   await page.goto('/')
   await page.getByText('Start local household').click()
@@ -80,6 +107,12 @@ test('initial inventory counts nested packages offline and syncs once', async ({
     await page.getByLabel('Contains (packs)').fill('5')
     await page.getByLabel('Usually request').selectOption('1')
     await page.getByLabel('Usually buy').selectOption('2')
+    const amounts = [page.getByLabel(/Full cases/), page.getByLabel(/Additional packs/), page.getByLabel('Loose rolls')]
+    for (const [j, field] of amounts.entries()) await field.fill(String(j + 1))
+    await expect(page.getByText('Total: 45 rolls')).toBeVisible()
+    await expect(page.getByLabel('Remove pack')).toBeDisabled()
+    for (const field of amounts) await field.clear()
+    await expect(page.getByLabel('Remove pack')).toBeEnabled()
     await page.getByText('Save item').click()
     await expect(page.locator('.tile')).toHaveCount(1)
     await settled()
@@ -145,6 +178,7 @@ test('initial inventory counts nested packages offline and syncs once', async ({
   await expect(page.locator('.sync-detail')).toContainText(process.env.PRIVATE_SEED ? '2 pending' : '1 pending')
   await expect(page.getByText('45 rolls in stock')).toBeAttached()
   const counts: string[] = []
+  const reconnect = Date.now()
   page.on('request', request => {
     if (request.url().endsWith('/api/actions') && request.postDataJSON().action.type === 'count')
       counts.push(request.postDataJSON().id)
@@ -156,7 +190,10 @@ test('initial inventory counts nested packages offline and syncs once', async ({
   const state = (await (await page.request.get('/api/state')).json()).state
   expect(counts).toHaveLength(process.env.PRIVATE_SEED ? 2 : 1)
   await expect(page.getByText(/InvalidStateError/)).toHaveCount(0)
-  expect(state.items[process.env.PRIVATE_SEED ? 3 : 0].stock).toBe(45)
+  const counted = state.items[process.env.PRIVATE_SEED ? 3 : 0]
+  expect(counted.stock).toBe(45)
+  expect(counted.verified).toBeLessThan(reconnect)
+  expect(counted.updated).toBeGreaterThanOrEqual(reconnect)
   if (process.env.PRIVATE_SEED) {
     expect(state.items[0].stock).toBe(0)
     expect(state.items[1].stock).toBeNull()

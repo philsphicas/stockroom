@@ -8,20 +8,30 @@ export const preview = import.meta.env.MODE === 'preview'
 export class ApiError extends Error {
   constructor(message: string, public status: number, public bootstrap = false, public email = false) { super(message) }
 }
-export async function api<T>(path: string, data?: unknown): Promise<T> {
-  const response = await fetch('/api/' + path, {
-    method: data === undefined ? 'GET' : 'POST',
-    headers: { 'X-Stockroom-Snapshot': '2' },
-    body: data instanceof Blob ? data : JSON.stringify(data),
-    signal: AbortSignal.timeout(12000),
-  })
-  if (!response.ok) {
-    const body = await response.json<{ error: string; bootstrap?: boolean; email?: boolean }>()
-    throw new ApiError(body.error, response.status, body.bootstrap, body.email)
+export async function api<T>(path: string, data?: unknown, device?: string): Promise<T> {
+  try {
+    const response = await fetch('/api/' + path, {
+      method: data === undefined ? 'GET' : 'POST',
+      headers: { 'X-Stockroom-Snapshot': '2', ...(device ? { 'X-Stockroom-Device': device } : {}) },
+      body: data instanceof Blob ? data : JSON.stringify(data),
+      signal: AbortSignal.timeout(12000),
+    })
+    if (!response.ok) {
+      const body = await response.json<{ error?: string; bootstrap?: boolean; email?: boolean }>().catch(e => {
+        if (e instanceof SyntaxError || (e instanceof DOMException && e.name === 'SyntaxError')) return null
+        throw e
+      })
+      const message = typeof body?.error === 'string' ? body.error : `Stockroom could not complete the request (${response.status}). Try again shortly.`
+      throw new ApiError(message, response.status, body?.bootstrap, body?.email)
+    }
+    return await response.json<T>()
+  } catch (e) {
+    if (e instanceof DOMException && ['TimeoutError', 'AbortError'].includes(e.name))
+      throw new TypeError('Connection interrupted. Reconnect and try again.')
+    throw e
   }
-  return response.json<T>()
 }
-type Snapshot = { device: Device; state: State; revision: number; synced: number }
+type Snapshot = { device: Device; state: State; revision: number; synced: number; lastCheckout?: string }
 type Entry = { cmd: Command; device: string; time: number; error?: string; photo?: ArrayBuffer; unit?: string }
 interface Store extends DBSchema {
   snapshot: { key: string; value: Snapshot }
@@ -76,18 +86,32 @@ function storage(invalidate: () => void) {
   }
 }
 type Begin = ReturnType<typeof storage>
-async function entries(begin: Begin) {
-  const tx = await begin(['queue'], 'readonly')
-  const [values, keys] = await Promise.all([tx.store.getAll(), tx.store.getAllKeys()])
-  return values.map((entry, n) => ({ ...entry, key: keys[n] }))
+async function localData(begin: Begin) {
+  const tx = await begin(['snapshot', 'queue'], 'readonly')
+  const queue = tx.objectStore('queue')
+  const [cached, values, keys] = await Promise.all([
+    tx.objectStore('snapshot').get('current'), queue.getAll(), queue.getAllKeys(), tx.done,
+  ])
+  return { cached, rows: values.map((entry, n) => ({ ...entry, key: keys[n] })) }
 }
-async function save(begin: Begin, result: Snapshot, key?: number) {
+function replay(cached: Snapshot, rows: Entry[]) {
+  let state = cached.state
+  for (const r of rows) {
+    if (r.device !== cached.device.id || r.error || state.undo.some(u => u.event === r.cmd.id)) continue
+    try { state = apply(state, r.cmd, cached.device, r.time) }
+    catch (e) { r.error = String(e) }
+  }
+  return state
+}
+async function save(begin: Begin, result: Snapshot, row?: Entry & { key: number }) {
   const tx = await begin(['snapshot', 'queue'], 'readwrite')
   const snapshots = tx.objectStore('snapshot')
   const prior = await snapshots.get('current')
-  if (!prior || prior.revision <= result.revision || prior.device.id !== result.device.id)
-    await snapshots.put({ ...result, synced: Date.now() }, 'current')
-  if (key !== undefined) await tx.objectStore('queue').delete(key)
+  if (!prior || prior.revision <= result.revision || prior.device.id !== result.device.id) {
+    const lastCheckout = row?.cmd.action.type === 'buy' ? row.cmd.id : prior?.lastCheckout
+    await snapshots.put({ ...result, synced: Date.now(), lastCheckout }, 'current')
+  }
+  if (row) await tx.objectStore('queue').delete(row.key)
   await tx.done
 }
 async function warm(state: State, online: boolean) {
@@ -108,7 +132,7 @@ async function warm(state: State, online: boolean) {
 }
 export function useSync() {
   const [snapshot, setSnapshot] = useState<Snapshot>()
-  const [queue, setQueue] = useState<Awaited<ReturnType<typeof entries>>>([])
+  const [queue, setQueue] = useState<Awaited<ReturnType<typeof localData>>['rows']>([])
   const [recent, setRecent] = useState<Command>()
   useEffect(() => {
     if (!recent) return
@@ -151,27 +175,19 @@ export function useSync() {
       setQueue([])
       return
     }
-    const tx = await begin(['snapshot'], 'readonly')
-    const cached = await tx.store.get('current')
+    const { cached, rows } = await localData(begin)
     if (!cached) return
-    const rows = await entries(begin)
-    let state = cached.state
+    const state = replay(cached, rows)
     const local = rows.filter(r => r.device === cached.device.id)
-    for (const r of local) {
-      if (r.error || state.undo.some(u => u.event === r.cmd.id)) continue
-      try { state = apply(state, r.cmd, cached.device, r.time) }
-      catch (e) { r.error = String(e) }
-    }
     const previous = cached.device.role === 'member' ? rows.filter(r => r.device !== cached.device.id).map(r => ({
       ...r, error: 'From a previous enrollment. Check what was saved and re-enter any missing work before dismissing. This will not sync automatically.',
     })) : []
+    if (!preview) checkCache(state, navigator.onLine)
     setQueue([...local, ...previous])
     setSnapshot({ ...cached, state })
     return state
   }
-  async function sync() {
-    if (busy.active) { busy.again = true; return }
-    busy.active = true
+  async function syncOnce() {
     try {
       if (preview) {
         const tx = await begin(['snapshot'], 'readwrite')
@@ -196,9 +212,8 @@ export function useSync() {
       }
       if (!navigator.onLine) {
         setOnline(false)
-        const state = await renderLocal()
+        await renderLocal()
         storageRecovered()
-        if (state) checkCache(state, false)
         return
       }
       // A fresh browser must still reach the sign-in screen if local storage fails.
@@ -210,26 +225,34 @@ export function useSync() {
       }
       let latest = await api<Snapshot>('state')
       setJoin(undefined)
-      for (const row of await entries(begin)) {
+      for (const row of (await localData(begin)).rows) {
         if (row.device !== latest.device.id || row.error) continue
         try {
           if (row.photo && row.cmd.action.type === 'save') {
-            await api('photos?id=' + row.cmd.action.item.photo, new Blob([row.photo], { type: 'image/jpeg' }))
+            await api('photos?id=' + row.cmd.action.item.photo, new Blob([row.photo], { type: 'image/jpeg' }), row.device)
           }
-          latest = await api<Snapshot>('actions', row.cmd)
-          await save(begin, latest, row.key)
+          latest = await api<Snapshot>('actions', { ...row.cmd, observedAt: row.time }, row.device)
+          await save(begin, latest, row)
         } catch (e) {
+          if (e instanceof ApiError && e.status === 412) {
+            latest = await api<Snapshot>('state')
+            break
+          }
           if (!(e instanceof ApiError) || ![400, 403, 409].includes(e.status)) throw e
           const tx = await begin(['queue'], 'readwrite')
-          await Promise.all([tx.store.put({ ...row, error: e.message }, row.key), tx.done])
+          if (await tx.store.getKey(row.key) !== undefined) await tx.store.put({ ...row, error: e.message }, row.key)
+          await tx.done
+          if (e.status === 409) {
+            latest = await api<Snapshot>('state')
+            if (latest.device.id !== row.device) break
+          }
         }
       }
       await save(begin, latest)
       localStorage.removeItem('signed-out')
-      const state = await renderLocal()
+      await renderLocal()
       setOnline(true)
       storageRecovered()
-      if (state) checkCache(state, true)
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         invalidate()
@@ -251,11 +274,24 @@ export function useSync() {
         if (window.caches) await caches.delete('photos').catch(e => setError(String(e)))
       } else {
         setOnline(false)
-        if (e instanceof DOMException && e.name !== 'TimeoutError') {
+        if (e instanceof DOMException) {
           invalidate()
           setError(storageWarning)
         } else if (!(e instanceof TypeError)) setError(String(e))
       }
+    }
+  }
+  async function sync() {
+    if (busy.active) { busy.again = true; return }
+    busy.active = true
+    try {
+      // Serialize state reads through commit so an old tab cannot restore the
+      // previous enrollment after another tab saved a new one or signed out.
+      if (preview || !navigator.onLine) await syncOnce()
+      else await navigator.locks.request('stockroom-sync', syncOnce)
+    } catch (e) {
+      invalidate()
+      setError(String(e))
     } finally {
       busy.active = false
       if (busy.again) { busy.again = false; void sync() }
@@ -277,7 +313,9 @@ export function useSync() {
   }, [])
   async function send(action: Action, photo?: Blob, id: string = crypto.randomUUID()) {
     if (!snapshot) return
-    const cmd = command.parse({ id, action })
+    const parsed = command.safeParse({ id, action })
+    if (!parsed.success) throw new Error(parsed.error.issues.map(i => i.message).join(' '))
+    const cmd = parsed.data
     const time = Date.now()
     if (preview) {
       if (photo) throw new Error('Photo uploads are unavailable in previews.')
@@ -285,7 +323,8 @@ export function useSync() {
       const current = await tx.store.get('current')
       if (!current) throw new Error('Reload the preview to restart.')
       const state = apply(current.state, cmd, current.device, time)
-      await tx.store.put({ ...current, state, revision: current.revision + 1, synced: time }, 'current')
+      const lastCheckout = action.type === 'buy' ? id : current.lastCheckout
+      await tx.store.put({ ...current, state, revision: current.revision + 1, synced: time, lastCheckout }, 'current')
       await tx.done
       await renderLocal()
       setRecent(cmd)
@@ -319,5 +358,12 @@ export function useSync() {
     await renderLocal()
     void sync()
   }
-  return { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard }
+  async function cartSnapshot(id: string) {
+    const { cached, rows } = await localData(begin)
+    if (!cached || cached.device.id !== snapshot?.device.id || localStorage.getItem('signed-out'))
+      throw new Error('Refresh before reviewing this cart.')
+    const checkedOut = cached.lastCheckout === id || rows.some(r => r.cmd.id === id) || cached.state.undo.some(u => u.event === id)
+    return { checkedOut, extras: new Set(replay(cached, rows).extras.map(e => e.id)) }
+  }
+  return { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot }
 }

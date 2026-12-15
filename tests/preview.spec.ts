@@ -1,5 +1,125 @@
 import { expect, test } from '@playwright/test'
 
+test('Costco search links retain their own keywords and follow number edits only when generated', async ({ page }) => {
+  await page.goto('/')
+  const lookup = page.getByLabel('Costco URL or item number')
+  const link = page.getByLabel('Retailer link (HTTPS)')
+  const number = page.getByLabel('Costco item number', { exact: true })
+  const prefix = 'https://www.costco.com/s?keyword='
+  await page.getByLabel('Add item').click()
+  await lookup.fill('111')
+  await page.getByText('Use link or number').click()
+  await page.getByText('Save item').click()
+  await page.getByLabel('Add item').click()
+  await lookup.fill(prefix + '222')
+  await page.getByText('Use link or number').click()
+  await expect(link).toHaveValue(prefix + '222')
+  await expect(number).toHaveValue('222')
+  await number.fill('333')
+  await expect(link).toHaveValue(prefix + '333')
+  await link.fill('https://example.com/manual')
+  await number.fill('444')
+  await expect(link).toHaveValue('https://example.com/manual')
+  await page.getByLabel('Reorder at').fill('9')
+  await page.getByText('Save item').click()
+  await expect(page.getByRole('alert')).toHaveText(/^(Error: )?Enter both stocking levels or neither. Target must exceed reorder point.$/)
+})
+
+test('two taps before the first request commits create one request and one undo', async ({ page }) => {
+  await page.goto('/')
+  const tile = page.locator('.tile').filter({ hasText: 'Chocolate' })
+  await tile.locator('.request').evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await expect(tile).toContainText('Requested:')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.getByLabel('Undo', { exact: true }).click()
+  await expect(tile.locator('.cta')).toHaveText('Request')
+})
+
+test('a backlog above the allocation limit can be shelved in bounded batches', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.tile').first()).toBeVisible()
+  await page.evaluate(async () => {
+    const db = indexedDB.open('stockroom-preview')
+    await new Promise<void>((resolve, reject) => {
+      db.onerror = () => reject(db.error)
+      db.onsuccess = () => {
+        const tx = db.result.transaction('snapshot', 'readwrite')
+        const store = tx.objectStore('snapshot')
+        const current = store.get('current')
+        current.onsuccess = () => {
+          const snapshot = current.result
+          snapshot.state.purchases = Array.from({ length: 201 }, () => ({
+            id: crypto.randomUUID(), item: snapshot.state.items[0].id, amount: 1, store: 'Market',
+          }))
+          store.put(snapshot, 'current')
+        }
+        tx.oncomplete = () => { db.result.close(); resolve() }
+        tx.onabort = () => reject(tx.error)
+      }
+    })
+  })
+  await page.reload()
+  await page.getByText('Put away first 200').click()
+  await expect(page.getByText('Split / put away')).toHaveCount(1)
+  await page.getByText('Put all away').click()
+  await expect(page.locator('.tile').first()).toContainText('205 rolls in stock')
+})
+
+test('a product named after an inherited property uses the fallback image even on reload', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Add item').click()
+  await page.getByLabel('Item name').fill('constructor')
+  await page.getByText('Save item').click()
+  await expect(page.getByLabel('Edit constructor')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('Edit constructor')).toBeVisible()
+})
+
+test('the cart refuses line 201 but still permits removal and recovery of a submitted checkout', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.tile').first()).toBeVisible()
+  await page.evaluate(() => {
+    const lines = Array.from({ length: 200 }, () => ({
+      item: crypto.randomUUID(), extra: null, store: 'Sample', packs: 1, size: 1,
+    }))
+    localStorage.setItem('cart', JSON.stringify({ id: crypto.randomUUID(), lines }))
+  })
+  await page.getByLabel('Shopping', { exact: true }).click()
+  await page.locator('.buy').filter({ hasText: 'Paper towels' }).getByText('Add 1 × 12').click()
+  await expect(page.getByText(/cart holds 200/)).toBeVisible()
+  await page.getByText('Cart (200)').click()
+  await page.getByLabel('Packs', { exact: true }).nth(1).fill('3')
+  await page.getByRole('button', { name: 'Remove', exact: true }).first().click()
+  await expect(page.getByText('Cart (199)')).toBeAttached()
+  await expect(page.getByLabel('Packs', { exact: true }).first()).toHaveValue('3')
+  await page.evaluate(() => localStorage.removeItem('cart'))
+  await page.reload()
+  await page.getByText('Add one-off').click()
+  await page.getByLabel('What to buy').fill('Sample purchase')
+  await page.getByText('Add to list').click()
+  await page.getByText('Add to cart', { exact: true }).click()
+  await expect(page.getByText('Cart (1)')).toBeVisible()
+  await page.locator('.buy').filter({ hasText: 'Paper towels' }).getByText('Add 1 × 12').click()
+  await page.getByText('Cart (2)').click()
+  const original = await page.evaluate(() => localStorage.getItem('cart')!)
+  const other = await page.context().newPage()
+  await other.goto(page.url())
+  await expect(other.getByText('Cart (2)')).toBeVisible()
+  await page.getByText('Confirm checkout').click()
+  await expect(page.getByText('Cart (0)')).toBeVisible()
+  await page.evaluate(cart => localStorage.setItem('cart', cart), original)
+  await other.getByText('Cart (2)').click()
+  await other.getByRole('dialog', { name: 'Review cart' }).getByText('Remove').first().click()
+  await expect(other.getByText(/checkout was already submitted/)).toBeVisible()
+  await expect(other.getByText('Cart (0)')).toBeVisible()
+  await other.close()
+  await page.evaluate(cart => localStorage.setItem('cart', cart), original)
+  await page.reload()
+  await expect(page.getByText('Cart (0)')).toBeVisible()
+  await expect(page.getByText(/checkout was already submitted/)).toBeVisible()
+  await expect(page.getByText('Split / put away')).toHaveCount(1)
+})
+
 test('desktop review prioritizes evidence and mobile catalog reverses decisions without inventing counts', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
@@ -125,6 +245,8 @@ test('repeated subdivision retains the purchase item and counts packs and loose 
   await page.getByLabel(/Additional packs/).fill('2')
   await page.getByLabel('Loose rolls').fill('3')
   await expect(page.getByText('Total: 45 rolls')).toBeVisible()
+  await expect(page.getByText('Reset units')).toBeDisabled()
+  await expect(page.getByText('+ Add larger unit')).toBeDisabled()
   await page.getByText('Save item').click()
   await expect(page.locator('.tile').filter({ hasText: 'Sample rolls' })).toContainText('45 rolls in stock')
 })

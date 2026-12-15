@@ -22,13 +22,20 @@ async function photo(file: File) {
   return jpeg
 }
 const unitNames = ['bag','bar','bottle','box','bundle','can','carton','case','item','jar','jug','pack','pod','refill','roll','sleeve','sponge','tin']
+const searchUrl = (number: string) => number ? `https://www.costco.com/s?keyword=${number}` : ''
 export function costcoLink(input: string) {
-  if (/^\d{1,30}$/.test(input)) return { costco: input, url: `https://www.costco.com/s?keyword=${input}` }
+  if (/^\d{1,30}$/.test(input)) return { costco: input, url: searchUrl(input) }
   if (!input) return { costco: '', url: '' }
   const url = new URL(input)
   if (url.protocol !== 'https:' || !/(^|\.)costco\.com$/.test(url.hostname) || url.username || url.password)
     throw new Error('Enter a Costco item number or HTTPS Costco product link.')
-  return { costco: '', url: url.href }
+  const keyword = url.pathname === '/s' && url.searchParams.get('keyword')
+  return { costco: keyword && /^\d{1,30}$/.test(keyword) ? keyword : '', url: url.href }
+}
+function sameLink(a: string, b: string) {
+  if (!a || !b) return false
+  if (a.includes('/s?') || b.includes('/s?')) return a === b
+  return a.split('?')[0] === b.split('?')[0]
 }
 export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: Item; close: () => void; count: () => void; pending: boolean }) {
   const [options, setOptions] = useState(i?.options ?? [{ store: 'Costco', size: 1 }])
@@ -62,12 +69,12 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
   const [upc, setUpc] = useState(i?.upc ?? '')
   const [status, setStatus] = useState('')
   const match = s.items.find(other => other.id !== i?.id && ((upc && other.upc === upc) ||
-    (costco && other.costco === costco) || (url && other.url.split('?')[0] === url.split('?')[0] && !url.includes('/s?'))))
+    (costco && other.costco === costco) || sameLink(url, other.url)))
   function identify() {
     try {
       const ref = costcoLink(lookup.trim())
       const found = s.items.find(x => (ref.costco && x.costco === ref.costco) ||
-        (ref.url && !ref.costco && x.url.split('?')[0] === ref.url.split('?')[0]))
+        (!ref.costco && sameLink(ref.url, x.url)))
       setCostco(found?.costco ?? ref.costco)
       setUrl(found?.url ?? ref.url)
       setStatus(found ? `Already in catalog: ${found.name} · ${found.spec ?? ''}` :
@@ -103,7 +110,7 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
     const jpeg = picture && await photo(picture)
     const link = !url && !costco && lookup ? costcoLink(lookup.trim()) : { costco, url }
     const title = name.trim() || (link.costco ? `Costco #${link.costco}` : upc ? `UPC ${upc}` : 'Unidentified item')
-    if (!name.trim() && !jpeg && !link.url && !link.costco && !upc) throw new Error('Add a name, photo, code or product link.')
+    if (!name.trim() && !jpeg && !i?.photo && !link.url && !link.costco && !upc) throw new Error('Add a name, photo, code or product link.')
     if (!levels.every(l => l.name.trim()) || new Set(levels.map(l => l.name.trim().toLowerCase())).size !== levels.length)
       throw new Error('Choose a different name for each unit.')
     const category = categories.find(c => c === data.get('category'))
@@ -144,20 +151,20 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
         {!!j && <>
           <label>Contains{levels[j-1].name && ` (${quantity(levels[j-1].name, 2).slice(2)})`}<input type="number" min={split && j <= split.depth ? 2 : 1} inputMode="numeric" required value={l.per || ''}
             onChange={e => change(j, { per: Number(e.target.value) })} /></label>
-          {!(split && j <= split.depth) && <button type="button" className="plain" aria-label={`Remove ${l.name || 'unit'}`} onClick={() => remove(j)}><X /></button>}
+          {!(split && j <= split.depth) && <button type="button" className="plain" disabled={enteredCount} aria-label={`Remove ${l.name || 'unit'}`} onClick={() => remove(j)}><X /></button>}
         </>}
         {!unitNames.includes(l.name) && <label className="custom">Unit name (singular)<input required maxLength={32} value={l.name}
           onChange={e => change(j, { name: e.target.value })} /></label>}
       </div>)}
       <div className="summary">
         <button className="primary" type="button" disabled={levels.length >= 10 || enteredCount || !complete} onClick={subdivide}>Subdivide unit</button>
-        <button className="plain" type="button" disabled={levels.length >= 10} onClick={() => setPack({ ...pack,
+        <button className="plain" type="button" disabled={levels.length >= 10 || enteredCount} onClick={() => setPack({ ...pack,
           levels: [...levels, { name: ['pack','case','bundle'].find(n => !levels.some(l => l.name === n)) ?? '', per: 1 }] })}>+ Add larger unit</button>
         {split && <button className="plain" type="button" disabled={enteredCount} onClick={() => {
           setPack(split.original)
           setSplit(undefined)
         }}>Reset units</button>}
-        {enteredCount && <small>Clear the initial count before changing how the unit is subdivided.</small>}
+        {enteredCount && <small>Clear the initial count before adding or removing units.</small>}
         <output>{levels.length > 1 && complete && `1 ${levels.at(-1)!.name} = ${quantity(smallUnit, factor(levels, levels.length-1))}`}</output>
       </div>
       <div className="row defaults">{(['pick','buy'] as const).map(key => <label key={key}>Usually {key === 'pick' ? 'request' : 'buy'}
@@ -190,7 +197,11 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
       <summary>Barcode & retailer details</summary>
       <label>UPC / EAN<input inputMode="numeric" pattern="([0-9]{8}|[0-9]{12,14})" value={upc} onChange={e => setUpc(e.target.value)} /></label>
       <label><input type="checkbox" name="outer" defaultChecked={i?.outer} /> Code is for an outer case</label>
-      <label>Costco item number<input name="costco" inputMode="numeric" pattern="[0-9]*" value={costco} onChange={e => setCostco(e.target.value)} /></label>
+      <label>Costco item number<input name="costco" inputMode="numeric" pattern="[0-9]*" value={costco} onChange={e => {
+        if (url === searchUrl(costco)) setUrl(searchUrl(e.target.value))
+        setCostco(e.target.value)
+        setLookup('')
+      }} /></label>
       <label>Retailer link (HTTPS)<input name="url" type="url" pattern="https://.*" value={url} onChange={e => setUrl(e.target.value)} /></label>
     </details>
     <button className="primary">Save item</button>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, ShoppingCart } from 'lucide-react'
-import { plan, requestFor, type Item, type Line, type State } from './model'
+import { batchLimit, plan, requestFor, type Item, type Line, type State } from './model'
 import { date, Dialog, matches, NumberField, Picture, quantity, stock, units, value, type Props } from './ui'
 
 function allocation(s: State, p: State['purchases'][number], direct = 0, other = 0) {
@@ -14,7 +14,8 @@ export function PutAway({ s, send, report }: Props & { report: (e: unknown) => v
   if (!s.purchases.length) return null
   return <section className="notice">
     <div className="row"><h2>Bought, not put away</h2>
-      <button onClick={() => send({ type: 'allocate', rows: s.purchases.map(p => allocation(s, p)) }).catch(report)}>Put all away</button></div>
+      <button onClick={() => send({ type: 'allocate', rows: s.purchases.slice(0, batchLimit).map(p => allocation(s, p)) }).catch(report)}>
+        {s.purchases.length > batchLimit ? `Put away first ${batchLimit}` : 'Put all away'}</button></div>
     {s.purchases.map(p => {
       const i = s.items.find(i => i.id === p.item)!
       return <div className="row" key={p.id}><span>{i.name} · {units(i, p.amount)} from {p.store}</span>
@@ -48,19 +49,31 @@ function readCart(): Cart {
   localStorage.setItem('cart', JSON.stringify(cart))
   return cart
 }
-export function Shopping({ s, send, query }: Props & { query: string }) {
+export function Shopping({ s, send, query, cartSnapshot }: Props & {
+  query: string; cartSnapshot: (id: string) => Promise<{ checkedOut: boolean; extras: Set<string> }>
+}) {
   const [store, setStore] = useState('')
   const [revision, setCart] = useState(readCart)
   const cart = revision.lines
   const [modal, setModal] = useState('')
   const [message, setMessage] = useState('')
   const [gaps, setGaps] = useState<Record<string, number>>(() => JSON.parse(sessionStorage.getItem('gaps') ?? '{}'))
-  function cartChanged() {
+  async function cartChanged() {
     const latest = readCart()
-    if (latest.id === revision.id) return false
-    setCart(latest)
+    if (latest.id !== revision.id) {
+      setCart(latest)
+      setModal('')
+      setMessage('Cart changed in another tab. Review the updated cart.')
+      return true
+    }
+    if (!cart.length) return false
+    const { checkedOut, extras } = await cartSnapshot(revision.id)
+    const remaining = cart.filter(l => !l.extra || extras.has(l.extra))
+    if (!checkedOut && remaining.length === cart.length) return false
     setModal('')
-    setMessage('Cart changed in another tab. Review the updated cart.')
+    storeCart(checkedOut ? [] : remaining)
+    setMessage(checkedOut ? 'This checkout was already submitted. Check pending changes before buying again.' :
+      'Removed one-off purchases that are no longer on the shopping list. Review your cart.')
     return true
   }
   function storeCart(lines: Line[]) {
@@ -69,10 +82,21 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
     setCart(next)
   }
   function update(lines: Line[]) {
-    void navigator.locks.request('stockroom-cart', () => {
-      if (!cartChanged()) storeCart(lines)
+    if (lines.length > batchLimit && lines.length > cart.length) {
+      setMessage(`The cart holds ${batchLimit} lines. Check out or remove an entry before adding another.`)
+      return
+    }
+    void navigator.locks.request('stockroom-cart', async () => {
+      if (!await cartChanged()) storeCart(lines)
     }).catch(e => setMessage(String(e)))
   }
+  useEffect(() => {
+    if (!cart.length) return
+    void navigator.locks.request('stockroom-cart', async () => {
+      if (readCart().id !== revision.id) return
+      await cartChanged()
+    }).catch(e => setMessage(String(e)))
+  }, [s.extras, revision])
   function saveGaps(next: Record<string, number>) {
     sessionStorage.setItem('gaps', JSON.stringify(next))
     setGaps(next)
@@ -155,7 +179,7 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
         if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[gapKey(i)] = i.target
       }
       await navigator.locks.request('stockroom-cart', async () => {
-        if (cartChanged()) return
+        if (await cartChanged()) return
         await send({ type: 'buy', lines }, undefined, revision.id)
         storeCart([])
         saveGaps(next)
@@ -168,7 +192,8 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
         <div className="columns"><NumberField name={`packs${n}`} label="Packs" min={1} initial={l.packs} />
           <NumberField name={`size${n}`} label="Units per pack" min={1} initial={l.size} /></div>
       </section>)}
-      {cart.length ? <button className="primary">Confirm checkout</button> : <p>Your cart is empty.</p>}
+      {cart.length > batchLimit ? <p role="alert">Remove {cart.length - batchLimit} lines to check out at most {batchLimit} at once.</p> :
+        cart.length ? <button className="primary">Confirm checkout</button> : <p>Your cart is empty.</p>}
     </Dialog>}
   </>
 }
