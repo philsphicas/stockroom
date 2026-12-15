@@ -7,7 +7,7 @@ const assets = process.env.PHOTO_ASSETS ? '--assets .wrangler/photo-dist --var P
 const seed = process.env.PRIVATE_SEED ? `wrangler d1 execute stockroom --local --persist-to ${path} --file .wrangler/seed.sql && ` : ''
 export default defineConfig({
   testMatch: '**/*.spec.ts',
-  testIgnore: preview ? ['**/inventory.spec.ts', '**/flows.spec.ts'] : '**/preview.spec.ts',
+  testIgnore: preview ? ['**/inventory.spec.ts', '**/flows.spec.ts', '**/logout.spec.ts'] : '**/preview.spec.ts',
   timeout: 60000,
   use: { baseURL: 'http://127.0.0.1:8795', browserName: 'webkit' },
   webServer: {

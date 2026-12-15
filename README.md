@@ -31,6 +31,10 @@ Up to four sign-ins can wait for approval from one public IPv4 address or IPv6 /
 
 Private browsing can lose enrollment and unsynced changes. On iPhone, open the site in a regular Safari tab, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and sign in from the icon. Without email recovery, keep at least one full-access browser enrolled.
 
+### Log out
+
+Choose **Household access → Log out**, or **Log out** beside search on a requests-only display. Connect and sync pending changes first. Logging out ends Stockroom access for this browser, including its other tabs, and cancels its unused invitations. It leaves other browsers and Cloudflare Access signed in. Stockroom stays signed out until you choose a sign-in method; Cloudflare may then recognize you without prompting. Without email recovery, enroll another full member before logging out of the last full-access browser.
+
 The loopback preview cannot be opened from another physical device. A real phone or pinned display needs a shared HTTPS origin. This repository has a local-only database placeholder, no production bootstrap and no deployment configuration for a real household. Do not expose the local preview or enable `LOCAL_DEMO` on a public service.
 
 ## Try a trip

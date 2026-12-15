@@ -47,7 +47,8 @@ function Sheet({ title, close, children }: { title: string; close: () => void; c
     <div className="pad">{children}</div>
   </dialog>
 }
-type Modal = { kind: 'item' | 'count' | 'take' | 'missing' | 'request' | 'access' | 'pending' | 'archived'; i?: Item; r?: Need }
+type Modal = { kind: 'item' | 'count' | 'take' | 'missing' | 'request' | 'access' | 'pending' | 'archived'; i?: Item; r?: Need } |
+  { kind: 'logout'; device: string; i?: never; r?: never }
   | { kind: 'clear'; requests: Need[]; i?: never; r?: never }
 function describe(s: State, a: Action, originalUnit?: string) {
   if (a.type === 'buy') return 'Checkout: ' + a.lines.map(l =>
@@ -87,7 +88,7 @@ function receipt(s: State, cmd: Command) {
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
 function App() {
-  const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot } = useSync()
+  const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot, logout } = useSync()
   const [small, setSmall] = useState(compact.matches)
   const [invitation, setInvitation] = useState(readInvite)
   const [emailFailed] = useState(location.hash === '#email-failed')
@@ -289,6 +290,7 @@ function App() {
             <div className="row manage-tools">
             {!display && <button aria-label="Add item" onClick={() => open({ kind: 'item' })}>+ Add item</button>}
             {!display && !preview && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
+            {display && <button onClick={() => open({ kind: 'logout', device: device.id })}>Log out</button>}
             </div>
           </div>
           <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
@@ -371,7 +373,15 @@ function App() {
       </div>)}
     </Dialog>}
     {modal?.kind === 'item' && <ItemForm s={state} send={send} close={close} i={i} pending={!!queue.length} count={() => open({ kind: 'count', i })} />}
-    {modal?.kind === 'access' && !display && <Access key={device.id} s={state} device={device} close={close} />}
+    {modal?.kind === 'access' && !display && <Access key={device.id} s={state} device={device} close={close}
+      logout={() => open({ kind: 'logout', device: device.id })} />}
+    {modal?.kind === 'logout' && modal.device === device.id && <Dialog title="Log out of this browser?" close={close} submit={logout}>
+      <p>All Stockroom tabs in this browser will log out. Other devices and Cloudflare sign-in stay connected.</p>
+      {queue.some(row => row.device === device.id) ? <p role="alert">Sync or resolve pending changes before logging out.</p> :
+        !online ? <p role="alert">Reconnect to log out of this browser.</p> :
+          <button className="primary">Log out</button>}
+      <button type="button" onClick={close}>Cancel</button>
+    </Dialog>}
     {modal?.kind === 'request' && r && <Dialog title={i?.name ?? 'Edit request'} close={close} submit={data =>
       send({ type: 'edit', request: r.id, previous: r.version, note: value(data, 'note'),
         amount: data.has('cancel') ? 0 : i ? Number(data.get('amount')) : r.amount })}>

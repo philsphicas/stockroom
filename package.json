@@ -10,7 +10,7 @@
     "build:trial": "tsc --noEmit && vite build --outDir .wrangler/trial-dist",
     "trial": "npm run build:trial && wrangler d1 migrations apply stockroom --local --persist-to .wrangler/trial && wrangler dev --local --ip 127.0.0.1 --port 8788 --assets .wrangler/trial-dist --persist-to .wrangler/trial --var LOCAL_DEMO:true --var LAYOUT_TRIAL:true",
     "test": "tsx --test tests/*.test.ts",
-    "test:browser": "npm run build && playwright test flows.spec.ts && playwright test inventory.spec.ts"
+    "test:browser": "npm run build && playwright test flows.spec.ts && playwright test inventory.spec.ts && playwright test logout.spec.ts"
   },
   "dependencies": {
     "@zxing/browser": "^0.1.5",

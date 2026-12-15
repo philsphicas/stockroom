@@ -86,6 +86,11 @@ function storage(invalidate: () => void) {
   }
 }
 type Begin = ReturnType<typeof storage>
+function returnToSignIn() {
+  for (const key of ['gaps', 'pair', 'approval']) sessionStorage.removeItem(key)
+  history.replaceState(null, '', location.pathname)
+  location.reload()
+}
 async function localData(begin: Begin) {
   const tx = await begin(['snapshot', 'queue'], 'readonly')
   const queue = tx.objectStore('queue')
@@ -314,6 +319,10 @@ export function useSync() {
   }
   useEffect(() => {
     if (navigator.serviceWorker) navigator.serviceWorker.register('/sw.js').catch(e => setError(String(e)))
+    const signedOut = (event: StorageEvent) => {
+      if (!preview && event.key === 'signed-out' && event.newValue?.startsWith('logout:')) returnToSignIn()
+    }
+    window.addEventListener('storage', signedOut)
     const refresh = () => { if (!document.hidden) void sync() }
     const events = ['online', 'offline', 'focus', 'pageshow']
     events.forEach(name => window.addEventListener(name, refresh))
@@ -322,11 +331,63 @@ export function useSync() {
     refresh()
     return () => {
       clearInterval(timer)
+      window.removeEventListener('storage', signedOut)
       events.forEach(name => window.removeEventListener(name, refresh))
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [])
+  async function logout() {
+    if (!snapshot || preview) throw new Error('Refresh before logging out.')
+    if (!navigator.onLine) throw new Error('Reconnect to log out of this browser.')
+    const id = snapshot.device.id
+    await navigator.locks.request('stockroom-sync', () => navigator.locks.request('stockroom-edits', async () => {
+      const { cached, rows } = await localData(begin)
+      if (cached?.device.id !== id || localStorage.getItem('signed-out')) throw new Error('Enrollment changed. Refresh before logging out.')
+      if (rows.some(row => row.device === id)) throw new Error('Sync or resolve pending changes before logging out.')
+      // Older tabs check this marker inside their queue transaction but don't
+      // participate in the edits lock. Drain those transactions before logout.
+      localStorage.setItem('signed-out', `pending:${id}`)
+      try {
+        if ((await localData(begin)).rows.some(row => row.device === id))
+          throw new Error('Sync or resolve pending changes before logging out.')
+      } catch (e) {
+        localStorage.removeItem('signed-out')
+        throw e
+      }
+      try {
+        await api('logout', {}, id)
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          localStorage.removeItem('signed-out')
+          throw e
+        }
+        // A lost response may follow a committed logout. Only an online
+        // state check may restore the local snapshot in that case.
+        localStorage.setItem('signed-out', `logout:${id}`)
+        returnToSignIn()
+        return
+      }
+      localStorage.setItem('signed-out', `logout:${id}`)
+      invalidate()
+      setSnapshot(undefined)
+      setQueue([])
+      try {
+        const tx = await begin(['snapshot'], 'readwrite')
+        await Promise.all([tx.store.delete('current'), tx.done])
+        if (window.caches) await caches.delete('photos')
+      } catch {
+        setError('Logged out, but offline data could not be removed. Reconnect and reload to retry cleanup.')
+        setJoin(false)
+        return
+      }
+      returnToSignIn()
+    }))
+  }
   async function send(action: Action, photo?: Blob, id: string = crypto.randomUUID()) {
+    if (preview) return enqueue(action, photo, id)
+    return navigator.locks.request('stockroom-edits', { mode: 'shared' }, () => enqueue(action, photo, id))
+  }
+  async function enqueue(action: Action, photo: Blob | undefined, id: string) {
     if (!snapshot) return
     const parsed = command.safeParse({ id, action })
     if (!parsed.success) throw new Error(parsed.error.issues.map(i => i.message).join(' '))
@@ -389,5 +450,5 @@ export function useSync() {
     const checkedOut = cached.lastCheckout === id || rows.some(r => r.cmd.id === id) || cached.state.undo.some(u => u.event === id)
     return { checkedOut, extras: new Set(replay(cached, rows).extras.map(e => e.id)) }
   }
-  return { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot }
+  return { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot, logout }
 }

@@ -109,6 +109,11 @@ test('shared requests, offline trip, checkout, private photo and display access'
   await settled(page)
   const origin = new URL(page.url()).origin
   const post = (p: Page, path: string, data: object) => p.request.post('/api/' + path, { data, headers: { Origin: origin } })
+  await page.getByLabel('Household access').click()
+  await button(page, 'Log out').click()
+  await button(page, 'Log out').click()
+  await expect(page.getByRole('alert')).toContainText('Add another full-access browser')
+  await page.getByRole('dialog').getByText('Cancel', { exact: true }).click()
   async function join(role: string) {
     const context = await browser.newContext({ baseURL: origin, viewport: { width: 375, height: 812 }, hasTouch: true })
     const p = await context.newPage()

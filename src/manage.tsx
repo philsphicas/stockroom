@@ -226,14 +226,16 @@ async function exportData(s: State) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
 type Invitation = { id: string; code: string; expires: number; role: Device['role'] }
-export function Access({ s, device, close }: { s: State; device: Device; close: () => void }) {
+export function Access({ s, device, close, logout }: { s: State; device: Device; close: () => void; logout: () => void }) {
   const [devices, setDevices] = useState<(Device & { expires: number | null })[]>([])
   const [invite, setInvite] = useState<Invitation>()
   const [editing, setEditing] = useState<Device>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function load() { setDevices(await api('devices', undefined, device.id)) }
-  useEffect(() => { load().catch(e => setError(String(e))) }, [])
+  useEffect(() => {
+    load().catch(e => setError(e instanceof TypeError ? 'Reconnect to manage devices or log out.' : String(e)))
+  }, [])
   useEffect(() => {
     if (!invite) return
     let active = true
@@ -270,6 +272,7 @@ export function Access({ s, device, close }: { s: State; device: Device; close: 
   </Dialog>
   return <Dialog title="Household access" close={close}>
     {error && <p role="alert">{error}</p>}
+    {!invite && <div className="row"><strong className="grow">{device.name}</strong><button type="button" disabled={busy} onClick={logout}>Log out</button></div>}
     {!invite && <button type="button" className="primary" disabled={busy} onClick={() => issue('member')}>{busy ? 'Creating code…' : 'Add device'}</button>}
     {invite && <section className="pair">
       <label>Permissions<select value={invite.role} onChange={e => issue(e.target.value === 'display' ? 'display' : 'member')}>

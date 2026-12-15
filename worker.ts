@@ -147,6 +147,18 @@ async function route(req: Request, env: Env) {
   }
   const expected = req.headers.get('X-Stockroom-Device')
   if (expected && expected !== device.id) return problem('Enrollment changed. Refresh before continuing.', 412)
+  if (post && path === 'logout') {
+    if (!expected) return problem('Refresh before logging out.', 412)
+    const result = await db.prepare(`DELETE FROM devices WHERE id=? AND (
+      role='display' OR EXISTS (SELECT 1 FROM email_login WHERE origin=?)
+      OR EXISTS (SELECT 1 FROM active_devices WHERE role='member' AND id<>?)
+    )`).bind(device.id, url.origin, device.id).run()
+    if (!result.meta.changes) return problem('Add another full-access browser before logging out. This is the last one and email recovery is not configured.', 409)
+    const headers = new Headers({ 'Cache-Control': 'no-store' })
+    headers.append('Set-Cookie', `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${local ? '' : '; Secure'}`)
+    headers.append('Set-Cookie', '__Host-stockroom_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0')
+    return Response.json({}, { headers })
+  }
   const outdated = (state: State) => req.headers.get('X-Stockroom-Snapshot') !== '2' &&
     state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
   const update = () => problem('Stockroom has changed. Close all Stockroom tabs and reopen online to sync pending work. Do not clear site data.', 426)
