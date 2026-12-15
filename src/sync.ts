@@ -87,7 +87,10 @@ export function useSync() {
       try { state = apply(state, r.cmd, cached.device, r.time) }
       catch (e) { r.error = String(e) }
     }
-    setQueue(local)
+    const previous = cached.device.role === 'member' ? rows.filter(r => r.device !== cached.device.id).map(r => ({
+      ...r, error: 'From a previous enrollment. Check what was saved and re-enter any missing work before dismissing. This will not sync automatically.',
+    })) : []
+    setQueue([...local, ...previous])
     setSnapshot({ ...cached, state })
   }
   async function sync() {
@@ -137,7 +140,6 @@ export function useSync() {
         setSnapshot(undefined)
         setQueue([])
         await (await db).delete('snapshot', 'current')
-        localStorage.removeItem('cart')
         sessionStorage.removeItem('gaps')
         if (window.caches) await caches.delete('photos')
       } else {
@@ -163,9 +165,9 @@ export function useSync() {
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [])
-  async function send(action: Action, photo?: Blob) {
+  async function send(action: Action, photo?: Blob, id: string = crypto.randomUUID()) {
     if (!snapshot) return
-    const cmd = command.parse({ id: crypto.randomUUID(), action })
+    const cmd = command.parse({ id, action })
     const time = Date.now()
     if (preview) {
       if (photo) throw new Error('Photo uploads are unavailable in previews.')

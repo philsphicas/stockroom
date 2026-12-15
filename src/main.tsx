@@ -86,6 +86,7 @@ function App() {
   const [modal, open] = useState<Modal>()
   const [filter, setFilter] = useState('All items')
   const bar = useRef<HTMLInputElement>(null)
+  const taking = useRef(new Set<string>())
   const close = () => open(undefined)
   function show(hash: string) {
     history.replaceState(null, '', location.pathname + location.search + hash)
@@ -175,8 +176,12 @@ function App() {
                 {i && <button aria-label={`Request more ${i.name}`} onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: r.amount + i.usual, note: r.note })}><Plus size={16} /></button>}
               </div>
               {!display && (i ? unavailable ? <button onClick={() => open({ kind: 'count', i })}>Set count</button> :
-                <button className="solid" onClick={() => action({ type: 'take', amount: Math.min(r.amount, i.stock!),
-                  item: i.id, request: r.id, counted: i.counted })}>I took {pickup(i, Math.min(r.amount, i.stock!))}</button>
+                <button className="solid" onClick={async () => {
+                  if (taking.current.has(r.id)) return
+                  taking.current.add(r.id)
+                  try { await action({ type: 'take', amount: Math.min(r.amount, i.stock!), item: i.id, request: r.id, counted: i.counted }) }
+                  finally { taking.current.delete(r.id) }
+                }}>I took {pickup(i, Math.min(r.amount, i.stock!))}</button>
                 : <button className="solid" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Done</button>)}
             </div>
             {!display && i && !unavailable && <small className="effect">

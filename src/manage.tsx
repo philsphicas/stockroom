@@ -37,11 +37,11 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
   const [url, setUrl] = useState(i?.url ?? '')
   const [costco, setCostco] = useState(i?.costco ?? '')
   const [picture, setPicture] = useState<File>()
-  const [preview, setPreview] = useState('')
+  const [photoUrl, setPhotoUrl] = useState('')
   useEffect(() => {
     if (!picture) return
     const src = URL.createObjectURL(picture)
-    setPreview(src)
+    setPhotoUrl(src)
     return () => URL.revokeObjectURL(src)
   }, [picture])
   const [upc, setUpc] = useState(i?.upc ?? '')
@@ -103,7 +103,7 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
     {!i && <div className="row"><label>Costco URL or item number<input value={lookup} onChange={e => setLookup(e.target.value)} /></label>
       <button type="button" onClick={identify}>Use link or number</button></div>}
     {!preview && <label><Camera size={17} /> Product photo<input name="photo" type="file" accept="image/*" onChange={e => setPicture(e.target.files?.[0])} /></label>}
-    {preview && picture && <img className="product" src={preview} alt="New product" />}
+    {photoUrl && picture && <img className="product" src={photoUrl} alt="New product" />}
     <label><ScanBarcode size={18} /> Scan barcode photo<input type="file" accept="image/*" capture="environment"
       onChange={e => { if (e.target.files?.[0]) void scan(e.target.files[0]) }} /></label>
     {status && <p role="status">{status}</p>}

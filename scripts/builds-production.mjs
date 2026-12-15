@@ -16,7 +16,7 @@ writeFileSync('.wrangler/builds.json', JSON.stringify({
   main: '../worker.ts',
   compatibility_date: '2025-06-01',
   workers_dev: true,
-  preview_urls: true,
+  preview_urls: false,
   assets: { directory: '../dist', run_worker_first: ['/api/*'] },
   d1_databases: [{ binding: 'DB', database_id: env.STOCKROOM_DATABASE_ID }],
 }), { mode: 0o600 })

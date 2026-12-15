@@ -50,6 +50,8 @@ Wait for **Saved offline** and **0 pending** before disconnecting. The service w
 
 Each action has a stable ID. D1 records the event and updates the household snapshot in one conditional SQLite statement. Retries return current state without applying the action twice. An offline retrieval still deducts units after cancellation but never closes a replacement request. Newer counts or insufficient stock leave a visible conflict. Review the original action, reconcile the physical count and any remaining request, then dismiss it. Do not clear browser data while changes are pending.
 
+If your enrollment expires but browser storage survives, pair again with full access. Changes from the old enrollment appear under **Review conflict** and are not replayed automatically. Check the current inventory and re-enter only missing work before dismissing them.
+
 **Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps reversal data for the latest 25 reversible changes. This single-household design is bounded by D1's row size. Superseded photos are not automatically removed.
 
 ## Private deployment
@@ -62,15 +64,14 @@ Enrollment, offline actions and cached data are specific to each hostname. When 
 
 ### Cloudflare Workers Builds
 
-Connect the existing Worker to GitHub under **Settings → Builds** with root `/`, production branch `main` and **Enable Preview Builds**. Use the new Worker Previews, not version URLs. Use these commands with the lockfile's Wrangler:
+Connect two Workers to the same GitHub repository under **Settings → Builds**, both with root `/` and production branch `main`. Keep **Enable Preview Builds** off on the household Worker. Turn it on only on a separate, static sample Worker. Use Worker Previews, not `wrangler versions upload`.
 
-| Setting | Command |
-| --- | --- |
-| Build (both) | `npm test && npm run build` |
-| Production deploy | `npm run deploy:production` |
-| Preview | `npm run build:preview && npx wrangler preview --config wrangler.preview.jsonc --worker-name "$STOCKROOM_WORKER" --ignore-base-config` |
+| Worker | Build command | Deploy command | Preview command |
+| --- | --- | --- | --- |
+| Household | `npm test && npm run build` | `npm run deploy:production` | Disabled |
+| Samples | `npm run build:preview` | `npx wrangler deploy --config wrangler.preview.jsonc --name "$STOCKROOM_WORKER"` | `npx wrangler preview --config wrangler.preview.jsonc --worker-name "$STOCKROOM_WORKER" --ignore-base-config` |
 
-Set `STOCKROOM_WORKER` to the existing Worker name for both builds. Set `STOCKROOM_DATABASE_ID` to the existing D1 UUID **only in production build settings**. Use a separate preview build token without D1 or storage permissions. Keep preview variables, secrets and bindings otherwise empty. Only allow trusted branches in the connected repository to build; never run untrusted fork code with deployment credentials. Enable Preview URLs on `workers.dev` only. Manage production custom domains separately.
+Set `STOCKROOM_WORKER` to the respective Worker name in each build, including the sample preview settings. Set `STOCKROOM_DATABASE_ID` to the existing D1 UUID **only in the household production build**. Use a separate sample build token without D1 or storage permissions. Keep preview variables, secrets and bindings otherwise empty. Only allow trusted branches in the connected repository to build; never run untrusted fork code with deployment credentials. Enable `workers.dev` Preview URLs only on the sample Worker. Manage production custom domains separately.
 
 The production command requires a Workers Builds run on `main`, a compiled app and explicit configuration. It does not migrate or seed the database. An initial README-only checkout cannot deploy. Non-production pushes build a static sample app without the Worker API, household enrollment or photo uploads. Preview changes stay in that browser on that preview origin.
 

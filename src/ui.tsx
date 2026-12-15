@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, X } from 'lucide-react'
 import { factor, type Action, type Item, type State } from './model'
 
-export type Send = (action: Action, photo?: Blob) => Promise<void>
+export type Send = (action: Action, photo?: Blob, id?: string) => Promise<void>
 export type Props = { s: State; send: Send }
 export const date = (time: number | null) => time ? new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : 'never'
 export const matches = (i: Item, query: string) =>

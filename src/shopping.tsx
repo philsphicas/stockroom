@@ -32,16 +32,39 @@ export function PutAway({ s, send, report }: Props & { report: (e: unknown) => v
   </section>
 }
 
+type Cart = { id: string; lines: Line[] }
+function readCart(): Cart {
+  const saved: Cart | Line[] = JSON.parse(localStorage.getItem('cart') ?? '[]')
+  if (!Array.isArray(saved)) return saved
+  const cart = { id: crypto.randomUUID(), lines: saved }
+  localStorage.setItem('cart', JSON.stringify(cart))
+  return cart
+}
 export function Shopping({ s, send, query }: Props & { query: string }) {
   const [store, setStore] = useState('')
-  const [storedCart, setCart] = useState<Line[]>(() => JSON.parse(localStorage.getItem('cart') ?? '[]'))
+  const [revision, setCart] = useState(readCart)
+  const storedCart = revision.lines
   const cart = storedCart.filter(l => !l.item || s.items.some(i => i.id === l.item))
   const [modal, setModal] = useState('')
   const [message, setMessage] = useState('')
   const [gaps, setGaps] = useState<Record<string, number>>(() => JSON.parse(sessionStorage.getItem('gaps') ?? '{}'))
+  function cartChanged() {
+    const latest = readCart()
+    if (latest.id === revision.id) return false
+    setCart(latest)
+    setModal('')
+    setMessage('Cart changed in another tab. Review the updated cart.')
+    return true
+  }
+  function storeCart(lines: Line[]) {
+    const next = { id: crypto.randomUUID(), lines }
+    localStorage.setItem('cart', JSON.stringify(next))
+    setCart(next)
+  }
   function update(lines: Line[]) {
-    localStorage.setItem('cart', JSON.stringify(lines))
-    setCart(lines)
+    void navigator.locks.request('stockroom-cart', () => {
+      if (!cartChanged()) storeCart(lines)
+    }).catch(e => setMessage(String(e)))
   }
   useEffect(() => {
     if (cart.length !== storedCart.length) {
@@ -127,9 +150,12 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
         const { reserve, packs } = plan(s, i)
         if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[i.id] = i.target
       }
-      await send({ type: 'buy', lines })
-      update([])
-      saveGaps(next)
+      await navigator.locks.request('stockroom-cart', async () => {
+        if (cartChanged()) return
+        await send({ type: 'buy', lines }, undefined, revision.id)
+        storeCart([])
+        saveGaps(next)
+      })
     }}>
       <small>Only confirm what you actually bought. Adjust the store and pack size for substitutions.</small>
       {cart.map((l, n) => <section key={l.item ?? l.extra}>
