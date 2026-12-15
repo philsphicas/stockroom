@@ -2,6 +2,45 @@ import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const transaction = IDBDatabase.prototype.transaction
+    let first = true
+    IDBDatabase.prototype.transaction = function (...args) {
+      const close = sessionStorage.getItem('close-db')
+      if (this.name.startsWith('stockroom') && (first || close)) {
+        first = false
+        if (close !== 'always') sessionStorage.removeItem('close-db')
+        this.close()
+      }
+      const tx = transaction.apply(this, args)
+      if (tx.mode === 'readwrite' && tx.objectStoreNames.contains('queue') && sessionStorage.getItem('fail-after-write')) {
+        sessionStorage.removeItem('fail-after-write')
+        tx.addEventListener('complete', () => sessionStorage.setItem('close-db', 'always'))
+      }
+      return tx
+    }
+  })
+})
+
+test('fresh signed-out browser can sign in after a closing connection on startup and 401 cleanup', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/api/state', async route => {
+    const response = await route.fetch()
+    expect(response.status()).toBe(401)
+    await page.evaluate(() => sessionStorage.setItem('close-db', 'yes'))
+    await route.fulfill({ response, json: { bootstrap: false, email: true, error: 'Enrollment required.' } })
+  })
+  await page.goto('/')
+  await expect(page.getByText('Sign in with email')).toBeVisible()
+  await expect(page.getByText('Sign in with another device')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('close-db'))).toBeNull()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
 test('initial inventory counts nested packages offline and syncs once', async ({ page, context }, info) => {
   await page.goto('/')
   await page.getByText('Start local household').click()
@@ -88,19 +127,50 @@ test('initial inventory counts nested packages offline and syncs once', async ({
   await expect(page.getByText('Total: 45 rolls')).toBeVisible()
   await expect(page.getByText('Save & next')).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: info.outputPath('count.png') })
+  await page.evaluate(() => {
+    sessionStorage.setItem('close-db', 'yes')
+    sessionStorage.setItem('fail-after-write', 'yes')
+  })
   await page.getByText('Save & next').click()
   await expect(page.getByText('45 rolls in stock')).toBeAttached()
+  await expect(page.locator('.sync-detail')).toContainText('Cache not ready')
+  await expect(page.getByText(/Browser storage is unavailable/)).toBeAttached()
+  await page.evaluate(() => {
+    sessionStorage.removeItem('close-db')
+    window.dispatchEvent(new Event('pageshow'))
+  })
+  await expect(page.locator('.sync-detail')).toContainText('Saved offline')
+  await expect(page.getByText(/Browser storage is unavailable/)).toHaveCount(0)
   await page.reload()
   await expect(page.locator('.sync-detail')).toContainText(process.env.PRIVATE_SEED ? '2 pending' : '1 pending')
   await expect(page.getByText('45 rolls in stock')).toBeAttached()
+  const counts: string[] = []
+  page.on('request', request => {
+    if (request.url().endsWith('/api/actions') && request.postDataJSON().action.type === 'count')
+      counts.push(request.postDataJSON().id)
+  })
   await context.setOffline(false)
   await settled()
   await page.reload()
   await settled()
   const state = (await (await page.request.get('/api/state')).json()).state
+  expect(counts).toHaveLength(process.env.PRIVATE_SEED ? 2 : 1)
+  await expect(page.getByText(/InvalidStateError/)).toHaveCount(0)
   expect(state.items[process.env.PRIVATE_SEED ? 3 : 0].stock).toBe(45)
   if (process.env.PRIVATE_SEED) {
     expect(state.items[0].stock).toBe(0)
     expect(state.items[1].stock).toBeNull()
   }
+  await context.clearCookies()
+  await page.evaluate(() => {
+    sessionStorage.setItem('close-db', 'always')
+    window.dispatchEvent(new Event('pageshow'))
+  })
+  await expect(page.getByText('Sign in with another device')).toBeVisible()
+  await expect(page.getByText(/Browser storage is unavailable/)).toBeVisible()
+  await context.setOffline(true)
+  await page.evaluate(() => sessionStorage.removeItem('close-db'))
+  await page.reload()
+  await expect(page.getByText('Offline · retry connection')).toBeVisible()
+  await expect(page.locator('.tile')).toHaveCount(0)
 })

@@ -1,4 +1,4 @@
-import { openDB, type DBSchema } from 'idb'
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { useEffect, useState } from 'react'
 import { apply, command, empty, type Action, type Command, type Device, type State } from './model'
 
@@ -25,19 +25,62 @@ interface Store extends DBSchema {
   snapshot: { key: string; value: Snapshot }
   queue: { key: number; value: Entry }
 }
-const db = openDB<Store>(preview ? 'stockroom-preview' : 'stockroom', 1, {
-  upgrade(store) {
-    store.createObjectStore('snapshot')
-    store.createObjectStore('queue', { autoIncrement: true })
-  },
-})
-async function entries() {
-  const tx = (await db).transaction('queue')
+const storageWarning = 'Browser storage is unavailable. Keep this tab open and retry before making changes.'
+function storage(invalidate: () => void) {
+  let connection: Promise<IDBPDatabase<Store>> | undefined
+  function connect() {
+    if (connection) return connection
+    function reset() {
+      if (connection !== opening) return
+      connection = undefined
+      invalidate()
+    }
+    const opening = openDB<Store>(preview ? 'stockroom-preview' : 'stockroom', 1, {
+      upgrade(store) {
+        store.createObjectStore('snapshot')
+        store.createObjectStore('queue', { autoIncrement: true })
+      },
+      blocking() {
+        reset()
+        void opening.then(db => db.close())
+      },
+      terminated: reset,
+    })
+    connection = opening
+    return opening
+  }
+  // WebKit can close a handle without firing close. Retry only transaction
+  // creation, never a write, a network request or a whole sync.
+  return async function begin<const Names extends readonly ('snapshot' | 'queue')[], Mode extends 'readonly' | 'readwrite'>(
+    names: Names, mode: Mode,
+  ) {
+    for (let attempt = 0; ; attempt++) {
+      const opening = connect()
+      let db: IDBPDatabase<Store> | undefined
+      try {
+        db = await opening
+        const tx = db.transaction(names, mode)
+        void tx.done.catch(invalidate)
+        return tx
+      } catch (e) {
+        if (connection === opening) {
+          connection = undefined
+          db?.close()
+          invalidate()
+        }
+        if (attempt || !(e instanceof DOMException && e.name === 'InvalidStateError')) throw e
+      }
+    }
+  }
+}
+type Begin = ReturnType<typeof storage>
+async function entries(begin: Begin) {
+  const tx = await begin(['queue'], 'readonly')
   const [values, keys] = await Promise.all([tx.store.getAll(), tx.store.getAllKeys()])
   return values.map((entry, n) => ({ ...entry, key: keys[n] }))
 }
-async function save(result: Snapshot, key?: number) {
-  const tx = (await db).transaction(['snapshot', 'queue'], 'readwrite')
+async function save(begin: Begin, result: Snapshot, key?: number) {
+  const tx = await begin(['snapshot', 'queue'], 'readwrite')
   const snapshots = tx.objectStore('snapshot')
   const prior = await snapshots.get('current')
   if (!prior || prior.revision <= result.revision || prior.device.id !== result.device.id)
@@ -54,11 +97,10 @@ async function warm(state: State, online: boolean) {
     const cached = await photos.match(url)
     if (cached?.headers.get('X-Stockroom-Photo') === 'jpeg') continue
     if (cached && online) await photos.delete(url)
-    if (!online) {
-      if (!cached) return false
-      continue
-    }
-    await photos.add(url)
+    if (!online) return false
+    const response = await fetch(url)
+    if (!response.ok || response.headers.get('X-Stockroom-Photo') !== 'jpeg') return false
+    await photos.put(url, response)
   }
   return true
 }
@@ -76,11 +118,35 @@ export function useSync() {
   const [error, setError] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
   const [ready, setReady] = useState(false)
-  const [busy] = useState(() => ({ active: false, again: false }))
+  const [busy] = useState(() => ({ active: false, again: false, generation: 0 }))
+  function invalidate() {
+    busy.generation++
+    setReady(false)
+  }
+  const [begin] = useState(() => storage(invalidate))
+  function storageRecovered() {
+    setError(previous => previous === storageWarning ? '' : previous)
+  }
+  function checkCache(state: State, online: boolean) {
+    const generation = ++busy.generation
+    void warm(state, online).catch(() => false).then(ok => {
+      if (busy.generation === generation) setReady(ok)
+    })
+  }
   async function renderLocal() {
-    const cached = await (await db).get('snapshot', 'current')
-    const rows = await entries()
-    if (!cached) return
+    if (!preview && localStorage.getItem('signed-out')) {
+      invalidate()
+      setSnapshot(undefined)
+      setQueue([])
+      return
+    }
+    const tx = await begin(['snapshot'], 'readonly')
+    const cached = await tx.store.get('current')
+    if (!cached) {
+      invalidate()
+      return
+    }
+    const rows = await entries(begin)
     let state = cached.state
     const local = rows.filter(r => r.device === cached.device.id)
     for (const r of local) {
@@ -93,13 +159,14 @@ export function useSync() {
     })) : []
     setQueue([...local, ...previous])
     setSnapshot({ ...cached, state })
+    return state
   }
   async function sync() {
     if (busy.active) { busy.again = true; return }
     busy.active = true
     try {
       if (preview) {
-        const tx = (await db).transaction('snapshot', 'readwrite')
+        const tx = await begin(['snapshot'], 'readwrite')
         if (!await tx.store.get('current')) {
           const device: Device = { id: crypto.randomUUID(), name: 'Preview', role: 'member' }
           const state = apply(empty(), { id: crypto.randomUUID(), action: { type: 'demo', withRequests: true } }, device, Date.now())
@@ -109,44 +176,66 @@ export function useSync() {
         await renderLocal()
         return
       }
-      await renderLocal()
       if (!navigator.onLine) {
         setOnline(false)
-        const snapshot = await (await db).get('snapshot', 'current')
-        if (snapshot) void warm(snapshot.state, false).then(setReady).catch(() => setReady(false))
+        const state = await renderLocal()
+        storageRecovered()
+        if (state) checkCache(state, false)
         return
+      }
+      // A fresh browser must still reach the sign-in screen if local storage fails.
+      try { await renderLocal() }
+      catch (e) {
+        if (!(e instanceof DOMException)) throw e
+        invalidate()
+        setError(storageWarning)
       }
       let latest = await api<Snapshot>('state')
       setJoin(undefined)
-      for (const row of await entries()) {
+      for (const row of await entries(begin)) {
         if (row.device !== latest.device.id || row.error) continue
         try {
           if (row.photo && row.cmd.action.type === 'save') {
             await api('photos?id=' + row.cmd.action.item.photo, new Blob([row.photo], { type: 'image/jpeg' }))
           }
           latest = await api<Snapshot>('actions', row.cmd)
-          await save(latest, row.key)
+          await save(begin, latest, row.key)
         } catch (e) {
           if (!(e instanceof ApiError) || ![400, 403, 409].includes(e.status)) throw e
-          await (await db).put('queue', { ...row, error: e.message }, row.key)
+          const tx = await begin(['queue'], 'readwrite')
+          await Promise.all([tx.store.put({ ...row, error: e.message }, row.key), tx.done])
         }
       }
-      await save(latest)
-      await renderLocal()
+      await save(begin, latest)
+      localStorage.removeItem('signed-out')
+      const state = await renderLocal()
       setOnline(true)
-      void warm(latest.state, true).then(setReady).catch(() => setReady(false))
+      storageRecovered()
+      if (state) checkCache(state, true)
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        invalidate()
         setEmail(e.email)
         setJoin(e.bootstrap)
         setSnapshot(undefined)
         setQueue([])
-        await (await db).delete('snapshot', 'current')
         sessionStorage.removeItem('gaps')
-        if (window.caches) await caches.delete('photos')
+        try {
+          // A suspended tab may lose IndexedDB before the delete commits.
+          localStorage.setItem('signed-out', '1')
+          const tx = await begin(['snapshot'], 'readwrite')
+          await Promise.all([tx.store.delete('current'), tx.done])
+          storageRecovered()
+        } catch (cleanupError) {
+          setError(cleanupError instanceof DOMException ? storageWarning : String(cleanupError))
+        }
+        if (window.caches) await caches.delete('photos').catch(e => setError(String(e)))
       } else {
         setOnline(false)
-        if (!(e instanceof TypeError)) setError(String(e))
+        if (e instanceof DOMException && e.name !== 'TimeoutError') {
+          invalidate()
+          setError(storageWarning)
+        } else if (!(e instanceof TypeError)) setError(String(e))
       }
     } finally {
       busy.active = false
@@ -173,7 +262,7 @@ export function useSync() {
     const time = Date.now()
     if (preview) {
       if (photo) throw new Error('Photo uploads are unavailable in previews.')
-      const tx = (await db).transaction('snapshot', 'readwrite')
+      const tx = await begin(['snapshot'], 'readwrite')
       const current = await tx.store.get('current')
       if (!current) throw new Error('Reload the preview to restart.')
       const state = apply(current.state, cmd, current.device, time)
@@ -183,18 +272,29 @@ export function useSync() {
       setRecent(cmd)
       return
     }
-    apply(snapshot.state, cmd, snapshot.device, time)
+    const state = apply(snapshot.state, cmd, snapshot.device, time)
     if (photo && cmd.action.type === 'save' && cmd.action.item.photo && window.caches) {
       const cache = await caches.open('photos')
       await cache.put('/api/photos/' + cmd.action.item.photo, new Response(photo, { headers: { 'X-Stockroom-Photo': 'jpeg' } }))
     }
-    await (await db).add('queue', { cmd, device: snapshot.device.id, time, photo: await photo?.arrayBuffer() })
-    await renderLocal()
+    const entry = { cmd, device: snapshot.device.id, time, photo: await photo?.arrayBuffer() }
+    const tx = await begin(['queue'], 'readwrite')
+    const [key] = await Promise.all([tx.store.add(entry), tx.done])
+    // The change is durable. Never ask the user to repeat it if the subsequent
+    // read fails; sync will rebuild the view from this same queued command.
+    try { await renderLocal() }
+    catch (e) {
+      invalidate()
+      setError(e instanceof DOMException ? storageWarning : String(e))
+      setSnapshot(current => current === snapshot ? { ...snapshot, state } : current)
+      setQueue(rows => rows.some(row => row.key === key) ? rows : [...rows, { ...entry, key }])
+    }
     setRecent(cmd)
     void sync()
   }
   async function discard(key: number) {
-    await (await db).delete('queue', key)
+    const tx = await begin(['queue'], 'readwrite')
+    await Promise.all([tx.store.delete(key), tx.done])
     await renderLocal()
     void sync()
   }
