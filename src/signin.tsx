@@ -98,7 +98,8 @@ function Waiting({ pair, close }: { pair: Pair; close: () => void }) {
   }
   if (ended) return <><p>This code has expired or was already used.</p><button onClick={close}>Start again</button></>
   return <div className="pair">
-    <p>Scan with a household member’s phone camera. Open the link, check the matching code and approve access.</p>
+    <h2>Stockroom device approval</h2>
+    <p>Ask a full member to scan this code with their phone camera, compare the codes and choose the access level for this device.</p>
     <QRCodeCanvas value={`${location.origin}/#approve=${pair.approval}`} size={245} minVersion={6} level="M" marginSize={4} aria-label="Device sign-in QR code" />
     {matchCode(pair.approval)}
     <p role="status">{message || `Waiting for approval until ${new Date(pair.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}</p>
@@ -120,10 +121,10 @@ export function SignIn({ name, email, approval, cancel, report, invitation }: {
     if (approval) sessionStorage.setItem('approval', approval)
     else sessionStorage.removeItem('approval')
   }
-  async function start(useEmail: boolean) {
+  async function start(useAccess: boolean) {
     setBusy(true)
     try {
-      if (useEmail) {
+      if (useAccess) {
         await api('email-start', { name })
         saveApproval()
         location.assign('/api/email')
@@ -141,25 +142,33 @@ export function SignIn({ name, email, approval, cancel, report, invitation }: {
   if (pair && !approval) return <Waiting pair={pair} close={() => setPair(null)} />
   return <>
     {approval && <p>Sign in as a full member to review this device. Signing in alone does not approve it.</p>}
-    {email && <button className="primary" disabled={busy} onClick={() => start(true)}>Sign in with email</button>}
-    {approval ? <button onClick={cancel}>Cancel</button> :
-      <button disabled={busy} onClick={() => start(false)}>Sign in with another device</button>}
-    <form onSubmit={async e => {
-      e.preventDefault()
-      const code = String(new FormData(e.currentTarget).get('code')).trim()
-      setBusy(true)
-      try {
-        await joinHousehold(code, name)
-        saveApproval()
-        if (approval) history.replaceState(null, '', '/#signed-in')
-        location.reload()
-      } catch (e) {
-        report(e)
-        setBusy(false)
-      }
-    }}>
-      <label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} defaultValue={invitation} /></label>
-      <button disabled={busy} className={invitation ? 'primary' : ''}>Join household</button>
-    </form>
+    {email && <>
+      {!approval && <p>Signing in gives this browser <strong>full household access</strong>. If offered, choose a nearby phone in the passkey prompt.</p>}
+      <button className={invitation ? '' : 'primary'} disabled={busy} onClick={() => start(true)}>Sign in with passkey or email</button>
+    </>}
+    {approval ? <button onClick={cancel}>Cancel</button> : <>
+      <p>For a <strong>requests-only display</strong> or a browser that can’t sign in, ask a full member to approve this device in Stockroom.</p>
+      <button disabled={busy} onClick={() => start(false)}>Show Stockroom approval QR code</button>
+    </>}
+    <details open={!!invitation || !email}>
+      <summary>Have an invitation code?</summary>
+      <form onSubmit={async e => {
+        e.preventDefault()
+        const code = String(new FormData(e.currentTarget).get('code')).trim()
+        setBusy(true)
+        try {
+          await joinHousehold(code, name)
+          saveApproval()
+          if (approval) history.replaceState(null, '', '/#signed-in')
+          location.reload()
+        } catch (e) {
+          report(e)
+          setBusy(false)
+        }
+      }}>
+        <label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} defaultValue={invitation} /></label>
+        <button disabled={busy} className={invitation ? 'primary' : ''}>Join household</button>
+      </form>
+    </details>
   </>
 }

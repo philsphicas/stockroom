@@ -166,7 +166,9 @@ main.welcome { display:block; max-width:440px; margin:10vh auto!important; paddi
 .welcome button { width:100% }
 .welcome p,.welcome h2 { margin-top:16px }
 .welcome small { display:block; margin-top:16px }
-.welcome form { border-top:1px solid var(--line); padding-top:4px }
+.welcome details { margin-top:20px; border-top:1px solid var(--line) }
+.welcome summary { cursor:pointer; padding:12px 0; font-weight:600 }
+.welcome details form { margin-top:0 }
 .welcome form button { margin-top:0 }
 .match-code { display:block; text-align:center; font-size:28px; letter-spacing:.15em; margin-block:12px }
 .primary { background:var(--green); border-color:var(--green); color:white }

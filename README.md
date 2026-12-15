@@ -19,13 +19,15 @@ The command builds the React app, applies local D1 migrations and runs the Worke
 
 ### Add another browser
 
-On the new device choose **Sign in with another device**. Scan the QR with a full member's phone, sign in there if needed, and compare the two six-character codes. Approve **Requests only** for HomeView or **Full access** for a trusted member. The new device signs in automatically. The QR expires in ten minutes. Never approve a QR sent to you or shown on an unfamiliar screen.
+**Full access:** Choose **Sign in with passkey or email** when Cloudflare Access is configured. Use a saved passkey or an email PIN. To create a passkey, choose **Sign in with a passkey → Don't have a passkey? Set one up** on the Access page and follow the prompts. Existing Stockroom enrollments keep working.
+
+On a trusted personal browser, the system passkey prompt may offer to use a nearby phone. Choose that option, scan the browser's QR code with the phone holding the passkey and confirm on the phone. Keep Bluetooth on and the devices nearby. This requires browser and operating system support and gives the **browser full access**, even if the passkey stays on the phone.
+
+**Requests-only displays or unsupported browsers:** Choose **Show Stockroom approval QR code** instead. This is a Stockroom link, not a passkey prompt. Scan it with a full member's phone, sign in there if needed, and compare the two six-character codes. Approve **Requests only** for a shared HomeView or **Full access** for a trusted member. The new device signs in automatically. The QR expires in ten minutes. Never approve a QR sent to you or shown on an unfamiliar screen.
 
 Up to four sign-ins can wait for approval from one public IPv4 address or IPv6 /64, with 32 pending overall. If you reach the limit, cancel an unused code or wait ten minutes. Pending records store a hash of the network address, not the address itself.
 
-With email sign-in configured, members can instead choose **Sign in with email** and enter Cloudflare's one-time PIN. No invitation or other device is needed. This creates a revocable browser enrollment, not a requirement to enter a PIN every time.
-
-Open **Household access → Add device** (gear beside Add item). The QR defaults to **Full access**, including stock, shopping and device management. For HomeView, select **Requests only** before scanning. Changing permissions replaces the previous code. Request-only displays have larger tiles and request controls; the Worker rejects stock, shopping and administrative changes. Scan with iPhone Camera, tap the link and choose **Join household** within 15 minutes, or enter the code manually. The QR is generated locally. Keep it private. Each code works once. Devices are named automatically; use **Rename** or **Revoke** in Household access.
+**Invitation:** On an enrolled member's browser, open **Household access → Add device** (gear beside Add item). The QR defaults to **Full access**, including stock, shopping and device management. For a shared display, select **Requests only** before scanning. Changing permissions replaces the previous code. Request-only displays have larger tiles and request controls; the Worker rejects stock, shopping and administrative changes. Scan with iPhone Camera, tap the link and choose **Join household** within 15 minutes, or open **Have an invitation code?** and enter it manually. The QR is generated locally. Keep it private. Each code works once. Devices are named automatically; use **Rename** or **Revoke** in Household access.
 
 Private browsing can lose enrollment and unsynced changes. On iPhone, open the site in a regular Safari tab, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and sign in from the icon. Without email recovery, keep at least one full-access browser enrolled.
 
@@ -96,9 +98,9 @@ For the first browser only, run `node scripts/invite-owner.mjs | pbcopy` on a tr
 
 Enrollment, offline actions and cached data are specific to each hostname. When adding a custom domain, keep the previous address working. Sync pending changes there, create an invitation and enter its code on the new site. The QR opens the hostname that issued it.
 
-### Optional email sign-in
+### Optional passkey and email sign-in
 
-Apply migration `0003_sign_in.sql` before deploying this version. In Cloudflare Zero Trust, create a **Self-hosted** Access application protecting only `your-host/api/email`, not the whole site or `/api/*`. Enable only **One-time PIN**, use a short session (15 minutes), and add a single **Allow** policy with **Include → Emails** listing individual full members. Do not allow a whole email domain, bypass rules or service tokens.
+The existing `0003_sign_in.sql` configuration supports both methods. In Cloudflare Zero Trust, use a **Self-hosted** Access application protecting only `your-host/api/email`, not the whole site or `/api/*`. Enable [Passkeys](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/passkeys/) and **One-time PIN**, use a short Access session (15 minutes), and add a single **Allow** policy with **Include → Emails** listing individual full members. Do not allow a whole email domain, bypass rules or service tokens. Cloudflare handles both methods; Stockroom receives the same signed identity and creates a revocable browser enrollment.
 
 In the private D1 console, set `INSERT INTO email_login (origin,issuer,audience) VALUES ('https://your-host','https://your-team.cloudflareaccess.com','your-application-AUD');` using the exact origin and issuer without trailing slashes. The Worker verifies the signed identity, issuer, application audience and expiry. Access is the sole email allowlist. Do not reuse the application for any other purpose or put member addresses in source, build variables or previews.
 

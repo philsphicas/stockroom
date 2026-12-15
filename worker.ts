@@ -46,7 +46,7 @@ async function route(req: Request, env: Env) {
   const cookie = (key: string) => req.headers.get('Cookie')?.split(/;\s*/).find(c => c.startsWith(key + '='))?.slice(key.length + 1)
   const access = () => db.prepare('SELECT issuer,audience FROM email_login WHERE origin=?').bind(url.origin).first<AccessConfig>()
   if (post && path === 'email-start') {
-    if (!await access()) return problem('Email sign-in is not configured at this address.', 403)
+    if (!await access()) return problem('Passkey and email sign-in are not configured at this address.', 403)
     const { name } = z.object({ name: deviceName }).parse(await req.json())
     return json({}, 200, { 'Set-Cookie': `__Host-stockroom_login=${encodeURIComponent(name)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=900` })
   }

@@ -9,7 +9,7 @@ export async function verifyMember(assertion: string, { issuer, audience }: Acce
     const { payload } = await jwtVerify(assertion, keys, {
       issuer, audience, algorithms: ['RS256'], requiredClaims: ['exp', 'sub'],
     })
-    // The app's only Access policy allows individual emails via one-time PIN.
+    // Access checks the same member allowlist for passkeys and email PINs.
     return payload.type === 'app' && typeof payload.email === 'string' && !!payload.email.trim()
   } catch (error) {
     if (error instanceof errors.JOSEError) return false

@@ -144,7 +144,7 @@ function App() {
   </main>
   if (!snapshot || join !== undefined) return <main className="welcome">
     <Warehouse size={44} /><h1>Stockroom</h1>{alert}
-    {emailFailed && <p role="alert">Email sign-in could not be verified. Please try again.</p>}
+    {emailFailed && <p role="alert">Stockroom couldn’t verify your sign-in. Try again with a passkey or email PIN.</p>}
     {join === undefined ? <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button> :
       join ? <><p>Set up your first local browser. You can add fictional items or start with empty shelves.</p>
         <button className="primary" onClick={() => joinHousehold('').then(() => location.reload()).catch(report)}>Start local household</button></> :

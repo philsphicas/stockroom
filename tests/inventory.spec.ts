@@ -34,11 +34,46 @@ test('fresh signed-out browser can sign in after a closing connection on startup
     await route.fulfill({ response, json: { bootstrap: false, email: true, error: 'Enrollment required.' } })
   })
   await page.goto('/')
-  await expect(page.getByText('Sign in with email')).toBeVisible()
-  await expect(page.getByText('Sign in with another device')).toBeVisible()
+  const primary = page.getByRole('button', { name: 'Sign in with passkey or email' })
+  await expect(primary).toBeVisible()
+  await expect(page.getByText('Show Stockroom approval QR code')).toBeVisible()
+  await expect(page.getByText('full household access')).toBeVisible()
+  await expect(page.getByText('requests-only display')).toBeVisible()
+  await page.getByText('Have an invitation code?').click()
+  await expect(page.getByLabel('One-time invitation code')).toBeVisible()
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('close-db'))).toBeNull()
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(errors).toEqual([])
+})
+
+test.describe('Cloudflare Access handoff', () => {
+  test.use({ serviceWorkers: 'block' })
+  test('starts enrollment before navigating to the native sign-in page', async ({ page }, info) => {
+    await page.route('**/api/state', route => route.fulfill({ status: 401, json: { bootstrap: false, email: true } }))
+    const steps: string[] = []
+    await page.route('**/api/email-start', async route => {
+      expect(route.request().method()).toBe('POST')
+      expect(route.request().postDataJSON().name).toBeTruthy()
+      steps.push('start')
+      await route.fulfill({ json: {} })
+    })
+    await page.route('**/api/email', async route => {
+      steps.push('access')
+      await route.fulfill({ contentType: 'text/html', body: 'Access sign-in' })
+    })
+    await page.goto('/')
+    const primary = page.getByRole('button', { name: 'Sign in with passkey or email' })
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(primary).toBeInViewport()
+      await expect(page.getByText('Show Stockroom approval QR code')).toBeInViewport()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await page.screenshot({ path: info.outputPath(`signin-${width}.png`) })
+    }
+    await primary.click()
+    await expect(page).toHaveURL(/\/api\/email$/)
+    expect(steps).toEqual(['start', 'access'])
+  })
 })
 
 test('non-JSON responses retain the HTTP status and network interruptions recover without a technical alert', async ({ page }) => {
@@ -203,7 +238,7 @@ test('initial inventory counts nested packages offline and syncs once', async ({
     sessionStorage.setItem('close-db', 'always')
     window.dispatchEvent(new Event('pageshow'))
   })
-  await expect(page.getByText('Sign in with another device')).toBeVisible()
+  await expect(page.getByText('Show Stockroom approval QR code')).toBeVisible()
   await expect(page.getByText(/Browser storage is unavailable/)).toBeVisible()
   await context.setOffline(true)
   await page.evaluate(() => sessionStorage.removeItem('close-db'))

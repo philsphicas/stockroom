@@ -349,7 +349,7 @@ test('shared requests, offline trip, checkout, private photo and display access'
   for (const role of ['display', 'member']) {
     await joining.goto('/')
     const start = joining.waitForResponse('**/api/pair/start')
-    await button(joining, 'Sign in with another device').click()
+    await button(joining, 'Show Stockroom approval QR code').click()
     const { approval } = await (await start).json()
     const link = await scan(joining)
     expect(link).toBe(`${origin}/#approve=${approval}`)
