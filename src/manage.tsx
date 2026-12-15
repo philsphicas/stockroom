@@ -276,7 +276,7 @@ export function Access({ s, device, close }: { s: State; device: Device; close: 
         <option value="member">Full access</option><option value="display">Requests only (HomeView)</option>
       </select></label>
       <small>{invite.role === 'member' ? 'Can manage stock, shopping and household access.' : 'Can view items and manage requests, but cannot change stock.'} Changing permissions replaces this code.</small>
-      <QRCodeCanvas value={`${location.origin}/#join=${invite.code}`} size={220} marginSize={4} level="M" aria-label="One-time invitation QR code" />
+      <QRCodeCanvas value={`${location.origin}/#join=${invite.code}`} size={245} minVersion={6} marginSize={4} level="M" aria-label="One-time invitation QR code" />
       <p>Scan with iPhone Camera, tap the link and choose Join household. This code works once within 15 minutes.</p>
       <label>Or enter this code in the Home Screen app or at {location.host}
         <input readOnly value={invite.code} onFocus={e => e.target.select()} />

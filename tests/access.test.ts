@@ -2,6 +2,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { verifyMember } from '../access'
+import { pairingNetwork } from '../worker'
+
+test('pairing groups equivalent IPv6 forms and privacy addresses within one network', () => {
+  const network = pairingNetwork('2001:db8::1:2:3:192.0.2.1')
+  assert.equal(network, pairingNetwork('2001:db8:0:1:2:3:c000:201'))
+  assert.equal(network, pairingNetwork('2001:db8:0:1::7'))
+  assert.notEqual(network, pairingNetwork('2001:db8:0:2::7'))
+  assert.notEqual(pairingNetwork('192.0.2.1'), pairingNetwork('192.0.2.2'))
+})
 
 test('email enrollment requires a signed, current user identity for this Access application', async t => {
   const config = { issuer: 'https://example.cloudflareaccess.com', audience: 'stockroom-test' }

@@ -13,6 +13,15 @@ async function digest(token: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
 }
+export function pairingNetwork(address: string) {
+  if (!address.includes(':')) return address
+  // Count IPv6 privacy addresses from the same /64 together.
+  const [left, right] = new URL(`https://[${address}]`).hostname.slice(1, -1).split('::')
+  const prefix = left ? left.split(':') : []
+  const suffix = right ? right.split(':') : []
+  const groups = [...prefix, ...Array(8 - prefix.length - suffix.length).fill('0'), ...suffix]
+  return groups.slice(0, 4).join(':')
+}
 class EnrollmentExpired extends Error {}
 async function read(db: D1Database, device: Device) {
   const row = await db.prepare(`SELECT revision, data FROM household
@@ -95,11 +104,13 @@ async function route(req: Request, env: Env) {
     const approval = crypto.randomUUID()
     const claim = crypto.randomUUID()
     const expires = Date.now() + 600_000
+    const client = await digest(pairingNetwork(req.headers.get('CF-Connecting-IP') ?? 'unknown'))
     const [, inserted] = await db.batch([
       db.prepare('DELETE FROM pairing WHERE expires<=?').bind(Date.now()),
-      db.prepare(`INSERT INTO pairing (approval,claim,name,expires)
-        SELECT ?,?,?,? WHERE (SELECT count(*) FROM pairing)<32`)
-        .bind(await digest(approval), await digest(claim), name, expires),
+      db.prepare(`INSERT INTO pairing (approval,claim,name,expires,client_hash)
+        SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM pairing)<32
+          AND (SELECT count(*) FROM pairing WHERE client_hash=?)<4`)
+        .bind(await digest(approval), await digest(claim), name, expires, client, client),
     ])
     if (!inserted.meta.changes) return problem('Too many pending sign-ins. Try again in ten minutes.', 429)
     // Activate this cookie only after approval. Losing the final poll response
