@@ -4,6 +4,18 @@ import { api, ApiError } from './sync'
 
 type Pair = { approval: string; expires: number }
 
+export function useAccessDelay() {
+  const remaining = () => Math.max(0, Math.ceil((Number(localStorage.getItem('access-ready')) - Date.now()) / 1000))
+  const [seconds, setSeconds] = useState(remaining)
+  useEffect(() => {
+    const tick = () => setSeconds(remaining())
+    window.addEventListener('storage', tick)
+    const timer = seconds ? setInterval(tick, 1000) : undefined
+    return () => { clearInterval(timer); window.removeEventListener('storage', tick) }
+  }, [!!seconds])
+  return seconds
+}
+
 export async function joinHousehold(code: string, name?: string) {
   const { joined } = await api<{ joined: boolean }>('join/start', { code })
   if (joined) return
@@ -111,6 +123,7 @@ export function SignIn({ name, email, approval, cancel, report, invitation }: {
   name: string; email: boolean; approval: string; cancel: () => void; report: (e: unknown) => void; invitation: string
 }) {
   const [pair, setPair] = useState<Pair | null>(() => invitation ? null : JSON.parse(sessionStorage.getItem('pair') ?? 'null'))
+  const delay = useAccessDelay()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     const resume = () => setBusy(false)
@@ -144,7 +157,8 @@ export function SignIn({ name, email, approval, cancel, report, invitation }: {
     {approval && <p>Sign in as a full member to review this device. Signing in alone does not approve it.</p>}
     {email && <>
       {!approval && <p>Signing in gives this browser <strong>full household access</strong>. If offered, choose a nearby phone in the passkey prompt.</p>}
-      <button className={invitation ? '' : 'primary'} disabled={busy} onClick={() => start(true)}>Sign in with passkey or email</button>
+      {delay > 0 && <p>Cloudflare is signing out. Sign in again in {delay} seconds.</p>}
+      <button className={invitation ? '' : 'primary'} disabled={busy || delay > 0} onClick={() => start(true)}>Sign in with passkey or email</button>
     </>}
     {approval ? <button onClick={cancel}>Cancel</button> : <>
       <p>For a <strong>requests-only display</strong> or a browser that can’t sign in, ask a full member to approve this device in Stockroom.</p>

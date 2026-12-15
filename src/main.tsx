@@ -4,9 +4,9 @@ import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings,
 import { available, categories, exact, plan, requestFor, substitutes, type Action, type Command, type Item, type Need, type State } from './model'
 import { tracked, undecided } from './catalog'
 import { Review } from './review'
-import { preview, useSync } from './sync'
+import { preview, refreshAccess, useSync } from './sync'
 import { Access, ItemForm } from './manage'
-import { Approve, joinHousehold, readApproval, SignIn } from './signin'
+import { Approve, joinHousehold, readApproval, SignIn, useAccessDelay } from './signin'
 import { Inventory, Observation, observation, packaging } from './counting'
 import { PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
@@ -87,6 +87,22 @@ function receipt(s: State, cmd: Command) {
     ? ` ${units(i, remaining.amount)} still requested.` : ' Request fulfilled.'
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
+function PasskeySetup({ stage, close, blocked }: {
+  stage: 'start' | 'ready' | 'returned'; close: () => void; blocked: string
+}) {
+  const delay = useAccessDelay()
+  return <Dialog title="Set up a passkey" close={close}>
+    {stage === 'start' && <p>To show the sign-in choices, we’ll log you out of all Cloudflare Access apps. This browser stays signed in to Stockroom.</p>}
+    {stage === 'returned' && <p>Stockroom can’t tell whether you saved a passkey. If Cloudflare skipped setup, try again.</p>}
+    <p className="passkey-help">Before entering your email, choose <strong>Sign in with a passkey</strong>, then <strong>Don’t have a passkey? Set one up</strong>. Follow Cloudflare’s prompts and return to Stockroom.</p>
+    {blocked ? <p role="alert">{blocked}</p> : stage === 'ready' ?
+      <button type="button" className="primary" disabled={delay > 0} onClick={() => location.assign('/api/email?setup=1')}>
+        {delay > 0 ? `Open Cloudflare in ${delay}s` : 'Open Cloudflare'}
+      </button> :
+      <button type="button" className="primary" onClick={() => refreshAccess(true)}>Refresh Cloudflare sign-in</button>}
+    <button type="button" onClick={close}>{stage === 'returned' ? 'Done' : 'Cancel'}</button>
+  </Dialog>
+}
 function App() {
   const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot, logout } = useSync()
   const [small, setSmall] = useState(compact.matches)
@@ -105,6 +121,17 @@ function App() {
   const [query, search] = useState('')
   const [view, setView] = useState('Stockroom')
   const [modal, open] = useState<Modal>()
+  const [setup, setSetup] = useState<'start' | 'ready' | 'returned' | null>(() => {
+    const step = new URLSearchParams(location.search).get('passkey')
+    return step === 'ready' || step === 'returned' ? step : null
+  })
+  useEffect(() => {
+    if (preview) return
+    const params = new URLSearchParams(location.search)
+    if (params.get('access') === 'logout' || params.get('passkey') === 'ready')
+      localStorage.setItem('access-ready', String(Date.now() + 30_000))
+    if (params.get('access') === 'logout' || params.has('passkey')) history.replaceState(null, '', '/')
+  }, [])
   const [filter, setFilter] = useState('All items')
   const bar = useRef<HTMLInputElement>(null)
   const taking = useRef(new Set<string>())
@@ -374,9 +401,16 @@ function App() {
     </Dialog>}
     {modal?.kind === 'item' && <ItemForm s={state} send={send} close={close} i={i} pending={!!queue.length} count={() => open({ kind: 'count', i })} />}
     {modal?.kind === 'access' && !display && <Access key={device.id} s={state} device={device} close={close}
+      setup={snapshot.cloudflare ? () => { close(); setSetup('start') } : undefined}
       logout={() => open({ kind: 'logout', device: device.id })} />}
+    {setup && !display && !preview && snapshot.cloudflare && <PasskeySetup stage={setup} close={() => {
+      history.replaceState(null, '', '/')
+      setSetup(null)
+    }} blocked={!online ? 'Reconnect to set up a passkey.' : queue.some(row => row.device === device.id) ?
+      'Sync or resolve pending changes before setting up a passkey.' : ''} />}
     {modal?.kind === 'logout' && modal.device === device.id && <Dialog title="Log out of this browser?" close={close} submit={logout}>
-      <p>All Stockroom tabs in this browser will log out. Other devices and Cloudflare sign-in stay connected.</p>
+      <p>All Stockroom tabs in this browser will log out. Other Stockroom devices stay connected.
+        {snapshot.cloudflare && ' You’ll also log out of all Cloudflare Access apps.'}</p>
       {queue.some(row => row.device === device.id) ? <p role="alert">Sync or resolve pending changes before logging out.</p> :
         !online ? <p role="alert">Reconnect to log out of this browser.</p> :
           <button className="primary">Log out</button>}

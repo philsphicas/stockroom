@@ -21,6 +21,8 @@ The command builds the React app, applies local D1 migrations and runs the Worke
 
 **Full access:** Choose **Sign in with passkey or email** when Cloudflare Access is configured. Use a saved passkey or an email PIN. To create a passkey, choose **Sign in with a passkey → Don't have a passkey? Set one up** on the Access page and follow the prompts. Existing Stockroom enrollments keep working.
 
+Already signed in? Choose **Household access → Set up a passkey → Refresh Cloudflare sign-in**. This signs you out of all Cloudflare Access applications but keeps this Stockroom browser enrolled. Wait about 30 seconds, then choose **Open Cloudflare**. Choose the passkey setup option **before entering your email**. You can also choose **Manage passkeys** on the login page. Cloudflare manages the keys; Stockroom cannot confirm whether you saved one. If the chooser is skipped, retry the refresh. You can cancel and return to Stockroom without adding a device.
+
 On a trusted personal browser, the system passkey prompt may offer to use a nearby phone. Choose that option, scan the browser's QR code with the phone holding the passkey and confirm on the phone. Keep Bluetooth on and the devices nearby. This requires browser and operating system support and gives the **browser full access**, even if the passkey stays on the phone.
 
 **Requests-only displays or unsupported browsers:** Choose **Show Stockroom approval QR code** instead. This is a Stockroom link, not a passkey prompt. Scan it with a full member's phone, sign in there if needed, and compare the two six-character codes. Approve **Requests only** for a shared HomeView or **Full access** for a trusted member. The new device signs in automatically. The QR expires in ten minutes. Never approve a QR sent to you or shown on an unfamiliar screen.
@@ -33,7 +35,7 @@ Private browsing can lose enrollment and unsynced changes. On iPhone, open the s
 
 ### Log out
 
-Choose **Household access → Log out**, or **Log out** beside search on a requests-only display. Connect and sync pending changes first. Logging out ends Stockroom access for this browser, including its other tabs, and cancels its unused invitations. It leaves other browsers and Cloudflare Access signed in. Stockroom stays signed out until you choose a sign-in method; Cloudflare may then recognize you without prompting. Without email recovery, enroll another full member before logging out of the last full-access browser.
+Choose **Household access → Log out**, or **Log out** beside search on a requests-only display. Connect and sync pending changes first. Logging out ends Stockroom access for this browser, including its other tabs, and cancels its unused invitations. Other Stockroom browsers remain enrolled. On a configured HTTPS origin, Stockroom then [logs you out of all Cloudflare Access applications](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/#log-out-as-a-user) and returns to the signed-out screen. Allow 30 seconds before signing in again. Without email recovery, enroll another full member before logging out of the last full-access browser.
 
 The loopback preview cannot be opened from another physical device. A real phone or pinned display needs a shared HTTPS origin. This repository has a local-only database placeholder, no production bootstrap and no deployment configuration for a real household. Do not expose the local preview or enable `LOCAL_DEMO` on a public service.
 

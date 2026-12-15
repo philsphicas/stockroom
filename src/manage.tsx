@@ -226,7 +226,9 @@ async function exportData(s: State) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
 type Invitation = { id: string; code: string; expires: number; role: Device['role'] }
-export function Access({ s, device, close, logout }: { s: State; device: Device; close: () => void; logout: () => void }) {
+export function Access({ s, device, close, logout, setup }: {
+  s: State; device: Device; close: () => void; logout: () => void; setup?: () => void
+}) {
   const [devices, setDevices] = useState<(Device & { expires: number | null })[]>([])
   const [invite, setInvite] = useState<Invitation>()
   const [editing, setEditing] = useState<Device>()
@@ -273,6 +275,7 @@ export function Access({ s, device, close, logout }: { s: State; device: Device;
   return <Dialog title="Household access" close={close}>
     {error && <p role="alert">{error}</p>}
     {!invite && <div className="row"><strong className="grow">{device.name}</strong><button type="button" disabled={busy} onClick={logout}>Log out</button></div>}
+    {!invite && setup && <button type="button" disabled={busy} onClick={setup}>Set up a passkey</button>}
     {!invite && <button type="button" className="primary" disabled={busy} onClick={() => issue('member')}>{busy ? 'Creating code…' : 'Add device'}</button>}
     {invite && <section className="pair">
       <label>Permissions<select value={invite.role} onChange={e => issue(e.target.value === 'display' ? 'display' : 'member')}>

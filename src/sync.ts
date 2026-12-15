@@ -31,7 +31,7 @@ export async function api<T>(path: string, data?: unknown, device?: string): Pro
     throw e
   }
 }
-type Snapshot = { device: Device; state: State; revision: number; synced: number; lastCheckout?: string }
+type Snapshot = { device: Device; state: State; revision: number; synced: number; lastCheckout?: string; cloudflare?: boolean }
 type Entry = { cmd: Command; device: string; time: number; error?: string; photo?: ArrayBuffer; unit?: string }
 interface Store extends DBSchema {
   snapshot: { key: string; value: Snapshot }
@@ -86,10 +86,18 @@ function storage(invalidate: () => void) {
   }
 }
 type Begin = ReturnType<typeof storage>
-function returnToSignIn() {
+export function refreshAccess(setup: boolean) {
+  const url = new URL('/cdn-cgi/access/logout', location.origin)
+  url.searchParams.set('returnTo', location.origin + (setup ? '/?passkey=ready' : '/?access=logout'))
+  // Hold other tabs during navigation; restart the full delay on return.
+  localStorage.setItem('access-ready', String(Date.now() + 30_000))
+  location.replace(url)
+}
+function returnToSignIn(cloudflare = false) {
   for (const key of ['gaps', 'pair', 'approval']) sessionStorage.removeItem(key)
   history.replaceState(null, '', location.pathname)
-  location.reload()
+  if (cloudflare) refreshAccess(false)
+  else location.reload()
 }
 async function localData(begin: Begin) {
   const tx = await begin(['snapshot', 'queue'], 'readonly')
@@ -244,6 +252,10 @@ export function useSync() {
         setError(storageWarning)
       }
       let latest = await api<Snapshot>('state')
+      if (sessionStorage.getItem('check-logout')) {
+        sessionStorage.removeItem('check-logout')
+        setError('Stockroom is still signed in. Try logging out again.')
+      }
       setJoin(undefined)
       for (const row of (await localData(begin)).rows) {
         if (row.device !== latest.device.id || row.error) continue
@@ -251,7 +263,7 @@ export function useSync() {
           if (row.photo && row.cmd.action.type === 'save') {
             await api('photos?id=' + row.cmd.action.item.photo, new Blob([row.photo], { type: 'image/jpeg' }), row.device)
           }
-          latest = await api<Snapshot>('actions', { ...row.cmd, observedAt: row.time }, row.device)
+          latest = { ...await api<Snapshot>('actions', { ...row.cmd, observedAt: row.time }, row.device), cloudflare: latest.cloudflare }
           await save(begin, latest, row)
         } catch (e) {
           if (e instanceof ApiError && e.status === 412) {
@@ -292,6 +304,10 @@ export function useSync() {
           setError(cleanupError instanceof DOMException ? storageWarning : String(cleanupError))
         }
         if (window.caches) await caches.delete('photos').catch(e => setError(String(e)))
+        if (sessionStorage.getItem('check-logout')) {
+          sessionStorage.removeItem('check-logout')
+          if (e.email) refreshAccess(false)
+        }
       } else {
         setOnline(false)
         if (e instanceof DOMException) {
@@ -347,6 +363,7 @@ export function useSync() {
       // Older tabs check this marker inside their queue transaction but don't
       // participate in the edits lock. Drain those transactions before logout.
       localStorage.setItem('signed-out', `pending:${id}`)
+      let result: { cloudflare?: boolean }
       try {
         if ((await localData(begin)).rows.some(row => row.device === id))
           throw new Error('Sync or resolve pending changes before logging out.')
@@ -355,7 +372,7 @@ export function useSync() {
         throw e
       }
       try {
-        await api('logout', {}, id)
+        result = await api('logout', {}, id)
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
           localStorage.removeItem('signed-out')
@@ -363,6 +380,7 @@ export function useSync() {
         }
         // A lost response may follow a committed logout. Only an online
         // state check may restore the local snapshot in that case.
+        if (snapshot.cloudflare) sessionStorage.setItem('check-logout', '1')
         localStorage.setItem('signed-out', `logout:${id}`)
         returnToSignIn()
         return
@@ -376,11 +394,12 @@ export function useSync() {
         await Promise.all([tx.store.delete('current'), tx.done])
         if (window.caches) await caches.delete('photos')
       } catch {
+        if (result.cloudflare) return returnToSignIn(true)
         setError('Logged out, but offline data could not be removed. Reconnect and reload to retry cleanup.')
         setJoin(false)
         return
       }
-      returnToSignIn()
+      returnToSignIn(result.cloudflare)
     }))
   }
   async function send(action: Action, photo?: Blob, id: string = crypto.randomUUID()) {

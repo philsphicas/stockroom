@@ -45,12 +45,16 @@ async function route(req: Request, env: Env) {
   const session = (token: string) => `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}`
   const cookie = (key: string) => req.headers.get('Cookie')?.split(/;\s*/).find(c => c.startsWith(key + '='))?.slice(key.length + 1)
   const access = () => db.prepare('SELECT issuer,audience FROM email_login WHERE origin=?').bind(url.origin).first<AccessConfig>()
+  const hasAccess = async () => !local && url.protocol === 'https:' && !!await access()
   if (post && path === 'email-start') {
     if (!await access()) return problem('Passkey and email sign-in are not configured at this address.', 403)
     const { name } = z.object({ name: deviceName }).parse(await req.json())
     return json({}, 200, { 'Set-Cookie': `__Host-stockroom_login=${encodeURIComponent(name)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=900` })
   }
   if (req.method === 'GET' && path === 'email') {
+    // Access may skip the chooser. Setup must never consume a pending sign-in.
+    if (url.searchParams.has('setup')) return new Response(null, { status: 303,
+      headers: { 'Cache-Control': 'no-store', Location: '/?passkey=returned' } })
     const config = await access()
     const assertion = req.headers.get('Cf-Access-Jwt-Assertion')
     const name = cookie('__Host-stockroom_login')
@@ -149,6 +153,7 @@ async function route(req: Request, env: Env) {
   if (expected && expected !== device.id) return problem('Enrollment changed. Refresh before continuing.', 412)
   if (post && path === 'logout') {
     if (!expected) return problem('Refresh before logging out.', 412)
+    const cloudflare = await hasAccess()
     const result = await db.prepare(`DELETE FROM devices WHERE id=? AND (
       role='display' OR EXISTS (SELECT 1 FROM email_login WHERE origin=?)
       OR EXISTS (SELECT 1 FROM active_devices WHERE role='member' AND id<>?)
@@ -157,7 +162,7 @@ async function route(req: Request, env: Env) {
     const headers = new Headers({ 'Cache-Control': 'no-store' })
     headers.append('Set-Cookie', `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${local ? '' : '; Secure'}`)
     headers.append('Set-Cookie', '__Host-stockroom_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0')
-    return Response.json({}, { headers })
+    return Response.json({ cloudflare }, { headers })
   }
   const outdated = (state: State) => req.headers.get('X-Stockroom-Snapshot') !== '2' &&
     state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
@@ -174,14 +179,15 @@ async function route(req: Request, env: Env) {
         .bind(id, device.id, now, JSON.stringify(action), JSON.stringify(state)).run()
       return json({ ...await read(db, device), device })
     }
+    const cloudflare = await hasAccess()
     const until = Date.now() + 31536000000
     if (enrollment.valid_until < until - 86400000) {
       const renewed = await db.prepare(`UPDATE device_sessions SET valid_until=?
         WHERE device=? AND valid_until>?`).bind(until, device.id, Date.now()).run()
       if (!renewed.meta.changes) return problem('Enrollment expired. Sign in again.', 401)
-      return json({ ...snapshot, device }, 200, { 'Set-Cookie': session(token!) })
+      return json({ ...snapshot, device, cloudflare }, 200, { 'Set-Cookie': session(token!) })
     }
-    return json({ ...snapshot, device })
+    return json({ ...snapshot, device, cloudflare })
   }
   if (!post && /^photos\/[a-fA-F0-9-]{36}$/.test(path)) {
     const legacy = await env.PHOTOS?.get(path)
