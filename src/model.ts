@@ -40,16 +40,16 @@ const item = z.object({
   }, 'Check unit names, sizes and default packages.')
   .refine(i => new Set(i.options.map(o => o.store.toLowerCase())).size === i.options.length, 'Duplicate store')
 const allocation = z.object({ purchase: id, counted: id.nullable(), direct: count, other: count, request: id.nullable() })
-const line = z.object({ item: id.nullable(), extra: id.nullable(), store: text, size: qty, packs: qty })
+const line = z.object({ item: id.nullable(), extra: id.nullable(), store: text, size: qty, packs: qty, unitRevision: id.optional() })
 export const command = z.object({
   id, action: z.discriminatedUnion('type', [
-    z.object({ type: z.literal('save'), item, previous: id.nullable(), initial: count.nullable() }),
+    z.object({ type: z.literal('save'), item, previous: id.nullable(), initial: count.nullable(), keepUnits: z.literal(true).optional() }),
     z.object({ type: z.literal('archive'), item: id, previous: id, archived: z.boolean() }),
     z.object({ type: z.literal('count'), item: id, previous: id, amount: count.nullable() }),
-    z.object({ type: z.literal('request'), item: id.nullable(), amount: qty, note }),
+    z.object({ type: z.literal('request'), item: id.nullable(), amount: qty, note, unitRevision: id.optional() }),
     z.object({ type: z.literal('edit'), request: id, previous: id, amount: count, note }),
     z.object({ type: z.literal('clear'), requests: z.array(z.object({ id, version: id })).min(1) }),
-    z.object({ type: z.literal('take'), item: id, request: id.nullable(), counted: id.nullable(), amount: qty }),
+    z.object({ type: z.literal('take'), item: id, request: id.nullable(), counted: id.nullable(), amount: qty, unitRevision: id.optional() }),
     z.object({ type: z.literal('extra'), name: text }),
     z.object({ type: z.literal('remove'), extra: id }),
     z.object({ type: z.literal('buy'), lines: z.array(line).min(1).max(200) }),
@@ -63,10 +63,14 @@ export type Action = Command['action']
 export type Line = z.infer<typeof line>
 export type Item = z.infer<typeof item> & {
   archived?: boolean
+  unitRevision?: string
   stock: number | null; counted: string | null; verified: number | null; check: boolean; updated: number; version: string
 }
-export type Need = { id: string; item: string | null; amount: number; note: string; version: string }
-type Purchase = { id: string; item: string; amount: number; store: string }
+export function baseUnit(i: Item) {
+  return i.packaging ? i.unit : i.unit.replace(/boxes$/i, 'box').replace(/s$/, '')
+}
+export type Need = { id: string; item: string | null; amount: number; note: string; version: string; unitRevision?: string }
+type Purchase = { id: string; item: string; amount: number; store: string; unitRevision?: string }
 type Lists = { items: Item[]; requests: Need[]; purchases: Purchase[]; extras: { id: string; name: string }[] }
 type Change = { list: keyof Lists; id: string; before?: Lists[keyof Lists][number]; after?: Lists[keyof Lists][number] }
 export type State = Lists & { undo: { event: string; device: string; changes: Change[] }[] }
@@ -119,6 +123,11 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
     requireThat(!i.archived, 'Restore the archived item first.')
     return i
   }
+  function currentUnit(key: string, revision?: string) {
+    const i = active(key)
+    requireThat(i.unitRevision === revision, 'Counting unit changed. Review quantities in the new unit.')
+    return i
+  }
   function touch(i: Item) { i.version = id; i.updated = now }
   function fulfill(i: Item, key: string | null, amount: number) {
     const r = requestFor(s, i)
@@ -156,6 +165,12 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
       requireThat((old?.version ?? null) === a.previous, 'Item changed. Review the latest details.')
       if (old) {
         requireThat(!old.archived, 'Restore the archived item first.')
+        if (a.keepUnits || (a.item.unit !== old.unit && a.item.unit !== baseUnit(old))) {
+          requireThat(a.keepUnits, 'Confirm the saved quantities in the new counting unit.')
+          requireThat(!requestFor(s, old) && !s.purchases.some(p => p.item === old.id),
+            'Resolve open requests and put away purchases before changing the counting unit.')
+          old.unitRevision = id
+        }
         Object.assign(old, a.item)
         touch(old)
       } else s.items.push({ ...a.item, stock: a.initial, counted: a.initial === null ? null : id,
@@ -172,10 +187,10 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
     }
     case 'request':
       if (a.item) {
-        const i = active(a.item)
+        const i = currentUnit(a.item, a.unitRevision)
         requireThat(!requestFor(s, i), 'Already requested. Edit the existing request instead.')
       } else requireThat(a.note, 'Enter an errand.')
-      s.requests.push({ id, item: a.item, note: a.note, amount: a.amount, version: id })
+      s.requests.push({ id, item: a.item, note: a.note, amount: a.amount, version: id, unitRevision: a.unitRevision })
       break
     case 'edit': {
       const r = find(s.requests, a.request)
@@ -195,7 +210,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
       break
     }
     case 'take': {
-      const i = active(a.item)
+      const i = currentUnit(a.item, a.unitRevision)
       requireThat(i.counted === a.counted, 'A newer count may already include this retrieval.')
       requireThat(i.stock !== null && i.stock >= a.amount, 'Verify stock before deducting these units.')
       i.stock -= a.amount
@@ -214,9 +229,9 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         requireThat(!!l.extra !== !!l.item, 'Choose a product or a one-off.')
         if (l.extra) s.extras.splice(s.extras.indexOf(find(s.extras, l.extra)), 1)
         if (l.item) {
-          active(l.item)
+          currentUnit(l.item, l.unitRevision)
           requireThat(l.size * l.packs <= 1_000_000, 'Purchase too large.')
-          s.purchases.push({ id: derivedId(id, n), item: l.item, amount: l.size * l.packs, store: l.store })
+          s.purchases.push({ id: derivedId(id, n), item: l.item, amount: l.size * l.packs, store: l.store, unitRevision: l.unitRevision })
         }
       }
       break
@@ -251,10 +266,10 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
         else if (c.before) rows.push(c.before)
       }
       for (const r of s.requests) if (r.item) {
-        active(r.item)
+        currentUnit(r.item, r.unitRevision)
         requireThat(s.requests.filter(x => x.item === r.item).length === 1, 'A replacement request exists.')
       }
-      for (const p of s.purchases) active(p.item)
+      for (const p of s.purchases) currentUnit(p.item, p.unitRevision)
       s.undo.splice(s.undo.indexOf(u), 1)
       return s
     }

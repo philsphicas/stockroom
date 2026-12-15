@@ -40,6 +40,43 @@ test('an unconfigured item never generates a reorder after counting zero', () =>
   assert.equal(plan(counted, counted.items[0]).packs, 0)
   assert.throws(() => run(base, { type: 'save', item: { ...i, threshold: null }, previous: i.version, initial: null }), /both stocking/)
 })
+test('subdivision keeps the exact stock, count history and rules while buying whole cases', () => {
+  const { base } = setup()
+  const i = base.items.find(i => i.stock === 9)!
+  const item = { ...i, unit: 'carton', usual: 1, options: [{ ...i.options[0], size: 6 }, i.options[1]],
+    packaging: { levels: [{ name: 'carton', per: 1 }, { name: 'case', per: 6 }], pick: 0, buy: 1 } }
+  const save = { type: 'save', item, previous: i.version, initial: null } as const
+  assert.throws(() => run(base, save), /Confirm/)
+  const split = run(base, { ...save, keepUnits: true })
+  const updated = split.items.find(x => x.id === i.id)!
+  assert.equal(updated.stock, 9)
+  assert.equal(updated.counted, i.counted)
+  assert.equal(updated.verified, i.verified)
+  assert.equal(updated.threshold, i.threshold)
+  assert.equal(updated.target, i.target)
+  assert.equal(plan(split, updated).pack.size, 6)
+  assert.deepEqual(updated.options[1], i.options[1])
+  assert.deepEqual(run(split, { type: 'undo', event: updated.version }).items, base.items)
+})
+
+test('subdivision guards open work, stale commands and undo across unit changes', () => {
+  const { base, i, s, take, request } = setup()
+  const split = { type: 'save', item: { ...i, unit: 'piece' }, keepUnits: true, previous: i.version, initial: null } as const
+  const line = { item: i.id, extra: null, store: 'Market', size: 1, packs: 1 }
+  const buy: Action = { type: 'buy', lines: [line] }
+  assert.throws(() => run(s, split), /Resolve open/)
+  assert.throws(() => run(run(base, buy), split), /put away/)
+  const canceled = run(s, { type: 'clear', requests: s.requests })
+  const updated = run(canceled, split)
+  const unitRevision = updated.items[0].unitRevision
+  for (const action of [buy, request, take, { type: 'undo', event: canceled.undo.at(-1)!.event } as const])
+    assert.throws(() => run(updated, action), /Counting unit changed/)
+  const requested = run(updated, { ...request, unitRevision })
+  assert.throws(() => run(requested, { type: 'undo', event: updated.items[0].version }), /Counting unit changed/)
+  const bought = run(requested, { type: 'buy', lines: [{ ...line, unitRevision, size: 6 }] })
+  assert.equal(bought.purchases[0].amount, 6)
+  assert.equal(run(bought, { ...take, unitRevision }).items[0].stock, 2)
+})
 test('reserve stays at two across partial and full retrieval, then includes bought but unshelved units', () => {
   const { s, take, i } = setup()
   const partial = run(s, { ...take, amount: 1 })

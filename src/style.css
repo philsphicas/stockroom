@@ -123,10 +123,10 @@ form .row>*{min-width:0}
 .package{margin:16px 0;border-bottom:1px solid var(--line);padding-bottom:8px}
 .package output{display:block;font-weight:600;color:var(--green);overflow-wrap:anywhere}
 .package .summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;font-size:14px;margin:4px 0 8px}
-.summary button{padding-inline:0;color:var(--green)}
+.summary button.plain{padding-inline:0;color:var(--green)}
 .level{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;gap:0 12px;align-items:end}
 .level label{min-width:0;margin:0 0 12px;overflow-wrap:anywhere}
-.level:first-child label,.level .custom{grid-column:1/-1}
+.level.base label,.level .custom{grid-column:1/-1}
 .level button{margin-bottom:12px;color:var(--muted)}
 .defaults{border-top:1px solid var(--line)}
 .defaults label{margin-bottom:8px}

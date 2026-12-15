@@ -47,7 +47,7 @@ function Sheet({ title, close, children }: { title: string; close: () => void; c
 }
 type Modal = { kind: 'item' | 'count' | 'take' | 'missing' | 'request' | 'access' | 'pending' | 'archived'; i?: Item; r?: Need }
   | { kind: 'clear'; requests: Need[]; i?: never; r?: never }
-function describe(s: State, a: Action) {
+function describe(s: State, a: Action, originalUnit?: string) {
   if (a.type === 'buy') return 'Checkout: ' + a.lines.map(l =>
     `${l.packs} × ${l.size} ${s.items.find(i => i.id === l.item)?.name ?? 'one-off'} at ${l.store}`).join(', ')
   if (a.type === 'allocate') return `Put away ${a.rows.length} purchase(s)`
@@ -61,7 +61,9 @@ function describe(s: State, a: Action) {
   const i = s.items.find(i => i.id === a.item)
   if (a.type === 'archive') return `${a.archived ? 'Archive' : 'Restore'} ${i?.name ?? 'item'}`
   if (!i && a.type === 'request') return `Errand: ${a.note}`
-  return `${a.type === 'count' ? 'Count' : a.type === 'take' ? 'Take' : 'Request'} ${i?.name ?? 'item'}: ${a.amount ?? 'unsure'} ${i?.unit ?? ''}`
+  const changed = a.type === 'count' ? i?.version !== a.previous : i?.unitRevision !== a.unitRevision
+  const unit = originalUnit ?? (changed ? 'in the previous counting unit' : i?.unit ?? '')
+  return `${a.type === 'count' ? 'Count' : a.type === 'take' ? 'Take' : 'Request'} ${i?.name ?? 'item'}: ${a.amount ?? 'unsure'} ${unit}`
 }
 function receipt(s: State, cmd: Command) {
   const a = cmd.action
@@ -192,7 +194,7 @@ function App() {
                 <button className="solid" onClick={async () => {
                   if (taking.current.has(r.id)) return
                   taking.current.add(r.id)
-                  try { await action({ type: 'take', amount: Math.min(r.amount, i.stock!), item: i.id, request: r.id, counted: i.counted }) }
+                  try { await action({ type: 'take', amount: Math.min(r.amount, i.stock!), item: i.id, request: r.id, counted: i.counted, unitRevision: i.unitRevision }) }
                   finally { taking.current.delete(r.id) }
                 }}>I took {pickup(i, Math.min(r.amount, i.stock!))}</button>
                 : <button className="solid" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Done</button>)}
@@ -237,7 +239,7 @@ function App() {
       {!online && !counting && <p className="notice">Offline. You can’t see new purchases or changes from others until you reconnect.</p>}
       {alert}
       {queue.filter(q => q.error).map(q => <div className="row notice" key={q.key}>
-        <span>{describe(state, q.cmd.action)} · {date(q.time)} · {q.error}</span>
+        <span>{describe(state, q.cmd.action, q.unit)} · {date(q.time)} · {q.error}</span>
         <details><summary>Review conflict</summary>
           <p>{q.cmd.action.type === 'clear' ? 'Dismiss this change and review the current requests before clearing again.' :
             'Check the latest list and correct any physical count before dismissing this change.'}</p>
@@ -279,7 +281,7 @@ function App() {
             const r = requestFor(s, i)
             return <article className={'tile' + (r ? ' selected' : '')} key={i.id}>
               <button className="request" onClick={() => r ? open({ kind: 'request', i, r }) :
-                action({ type: 'request', item: i.id, amount: i.usual, note: '' })}>
+                action({ type: 'request', item: i.id, amount: i.usual, note: '', unitRevision: i.unitRevision })}>
                 <Picture i={i} />
                 {r && <span className="picked"><Check size={16} /></span>}
                 <span className="itemName">{i.name}</span>
@@ -316,7 +318,7 @@ function App() {
       {feedback}
     </Sheet>}
     {modal?.kind === 'pending' && <Dialog title="Pending changes" close={close}>
-      {queue.map(q => <p key={q.key}>{describe(state, q.cmd.action)} · {date(q.time)} · {q.error || 'Waiting to sync'}</p>)}
+      {queue.map(q => <p key={q.key}>{describe(state, q.cmd.action, q.unit)} · {date(q.time)} · {q.error || 'Waiting to sync'}</p>)}
       {!queue.length && <p>All changes synced.</p>}
       <button type="button" onClick={() => { close(); void sync() }}>Refresh</button>
     </Dialog>}
@@ -339,7 +341,7 @@ function App() {
         <button name="restore" value={i.id}>Restore</button>
       </div>)}
     </Dialog>}
-    {modal?.kind === 'item' && <ItemForm s={state} send={send} close={close} i={i} count={() => open({ kind: 'count', i })} />}
+    {modal?.kind === 'item' && <ItemForm s={state} send={send} close={close} i={i} pending={!!queue.length} count={() => open({ kind: 'count', i })} />}
     {modal?.kind === 'access' && <Access s={state} device={device} close={close} />}
     {modal?.kind === 'request' && r && <Dialog title={i?.name ?? 'Edit request'} close={close} submit={data =>
       send({ type: 'edit', request: r.id, previous: r.version, note: value(data, 'note'),
@@ -350,7 +352,7 @@ function App() {
       <button name="cancel" formNoValidate>Cancel request</button>
     </Dialog>}
     {modal?.kind === 'take' && i && <Dialog title={`Take ${i.name}`} close={close}
-      submit={data => send({ type: 'take', item: i.id, amount: Number(data.get('amount')), counted: i.counted, request: r?.id ?? null })}>
+      submit={data => send({ type: 'take', item: i.id, amount: Number(data.get('amount')), counted: i.counted, request: r?.id ?? null, unitRevision: i.unitRevision })}>
       <p>Enter what you took. This deducts it from stock{r ? ' and reduces the open request by the same amount' : ''}.</p>
       <NumberField name="amount" label={i.unit} initial={Math.min(r?.amount ?? i.usual, i.stock!)} min={1} max={i.stock!} />
       <button className="primary">Record retrieval</button>

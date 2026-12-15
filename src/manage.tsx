@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Camera, ScanBarcode, X } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
-import { categories, factor, type Device, type Item, type State } from './model'
-import { CountFields, formTotal, packaging } from './counting'
+import { baseUnit, categories, factor, type Device, type Item, type State } from './model'
+import { countBreakdown, CountFields, formTotal, packaging } from './counting'
 import { api, preview } from './sync'
+import { inLocalCart } from './shopping'
 import { date, Dialog, NumberField, Picture, quantity, stock, value, type Props } from './ui'
 
 async function photo(file: File) {
@@ -28,10 +29,23 @@ export function costcoLink(input: string) {
     throw new Error('Enter a Costco item number or HTTPS Costco product link.')
   return { costco: '', url: url.href }
 }
-export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close: () => void; count: () => void }) {
+export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: Item; close: () => void; count: () => void; pending: boolean }) {
   const [options, setOptions] = useState(i?.options ?? [{ store: 'Costco', size: 1 }])
   const [pack, setPack] = useState(i ? packaging(i) : { levels: [{ name: 'item', per: 1 }], pick: 0, buy: 0 })
   const { levels, pick, buy } = pack
+  const [split, setSplit] = useState<{ original: typeof pack; depth: number }>()
+  const [enteredCount, setEnteredCount] = useState(false)
+  const changingUnit = i && (!!split || levels[0].name.trim() !== baseUnit(i))
+  const rows = levels.map((level, index) => ({ level, index }))
+  if (split || buy > 0) rows.reverse()
+  const smallUnit = levels[0].name.trim()
+  const unitLabel = changingUnit && smallUnit ? ` (${quantity(smallUnit, 2).slice(2)})` : ''
+  const complete = levels.every(l => l.name.trim() && Number.isSafeInteger(l.per) && l.per > 0)
+  function subdivide() {
+    const [first, ...larger] = levels
+    setSplit({ original: split?.original ?? pack, depth: (split?.depth ?? 0) + 1 })
+    setPack({ levels: [{ name: '', per: 1 }, { ...first, per: 0 }, ...larger], pick: 0, buy: buy + 1 })
+  }
   const [lookup, setLookup] = useState('')
   const [name, setName] = useState(i?.name ?? '')
   const [url, setUrl] = useState(i?.url ?? '')
@@ -82,6 +96,9 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
   }
   return <Dialog title={i ? 'Edit item' : 'New item'} close={close} submit={async data => {
     if (i && data.has('archive')) return send({ type: 'archive', item: i.id, previous: i.version, archived: true })
+    if (changingUnit && pending) throw new Error('Sync or resolve pending changes before changing the counting unit.')
+    if (changingUnit && inLocalCart(i.id)) throw new Error('Remove this item from your cart before changing the counting unit.')
+    if (changingUnit && !data.has('keepUnits')) throw new Error('Confirm the quantities in the new unit.')
     const jpeg = picture && await photo(picture)
     const link = !url && !costco && lookup ? costcoLink(lookup.trim()) : { costco, url }
     const title = name.trim() || (link.costco ? `Costco #${link.costco}` : upc ? `UPC ${upc}` : 'Unidentified item')
@@ -89,7 +106,7 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
     if (!levels.every(l => l.name.trim()) || new Set(levels.map(l => l.name.trim().toLowerCase())).size !== levels.length)
       throw new Error('Choose a different name for each unit.')
     const category = categories.find(c => c === data.get('category'))
-    await send({ type: 'save', previous: i?.version ?? null, initial: i ? null : formTotal(data, levels), item: {
+    await send({ type: 'save', keepUnits: changingUnit ? true : undefined, previous: i?.version ?? null, initial: i ? null : formTotal(data, levels), item: {
       id: i?.id ?? crypto.randomUUID(), name: title, unit: levels[0].name, packaging: pack,
       category, spec: value(data, 'spec'), unfinished: !name.trim() || data.has('unfinished'),
       aliases: value(data, 'aliases'), photo: jpeg ? crypto.randomUUID() : i?.photo ?? null, upc, outer: data.has('outer'),
@@ -114,22 +131,28 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
     <label>Category<select name="category" defaultValue={i?.category ?? 'Other'}>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
     <label>Other names<input name="aliases" defaultValue={i?.aliases} /></label>
     <div className="package">
-      {levels.map((l, j) => <div className="level" key={j}>
-        <label>{j ? 'Larger unit' : 'Count in'}<select value={unitNames.includes(l.name) ? l.name : '*'}
+      {rows.map(({ level: l, index: j }) => <div className={j ? 'level' : 'level base'} key={j}>
+        <label>{split && j <= split.depth ? (j === split.depth ? 'Package' : j ? 'Inner package' : 'Smaller unit') : j ? 'Larger unit' : 'Count in'}<select value={unitNames.includes(l.name) ? l.name : '*'}
           onChange={e => change(j, { name: e.target.value === '*' ? '' : e.target.value })}>
           {unitNames.map(n => <option key={n}>{n}</option>)}<option value="*">Custom…</option></select></label>
         {!!j && <>
-          <label>Contains ({quantity(levels[j-1].name, 2).slice(2)})<input type="number" min="1" inputMode="numeric" required value={l.per || ''}
+          <label>Contains{levels[j-1].name && ` (${quantity(levels[j-1].name, 2).slice(2)})`}<input type="number" min={split && j <= split.depth ? 2 : 1} inputMode="numeric" required value={l.per || ''}
             onChange={e => change(j, { per: Number(e.target.value) })} /></label>
-          <button type="button" className="plain" aria-label={`Remove ${l.name || 'unit'}`} onClick={() => remove(j)}><X /></button>
+          {!(split && j <= split.depth) && <button type="button" className="plain" aria-label={`Remove ${l.name || 'unit'}`} onClick={() => remove(j)}><X /></button>}
         </>}
         {!unitNames.includes(l.name) && <label className="custom">Unit name (singular)<input required maxLength={32} value={l.name}
           onChange={e => change(j, { name: e.target.value })} /></label>}
       </div>)}
       <div className="summary">
+        <button className="primary" type="button" disabled={levels.length >= 10 || enteredCount || !complete} onClick={subdivide}>Subdivide unit</button>
         <button className="plain" type="button" disabled={levels.length >= 10} onClick={() => setPack({ ...pack,
           levels: [...levels, { name: ['pack','case','bundle'].find(n => !levels.some(l => l.name === n)) ?? '', per: 1 }] })}>+ Add larger unit</button>
-        <output>{levels.length > 1 && `1 ${levels.at(-1)!.name} = ${quantity(levels[0].name, factor(levels, levels.length-1))}`}</output>
+        {split && <button className="plain" type="button" disabled={enteredCount} onClick={() => {
+          setPack(split.original)
+          setSplit(undefined)
+        }}>Reset units</button>}
+        {enteredCount && <small>Clear the initial count before changing how the unit is subdivided.</small>}
+        <output>{levels.length > 1 && complete && `1 ${levels.at(-1)!.name} = ${quantity(smallUnit, factor(levels, levels.length-1))}`}</output>
       </div>
       <div className="row defaults">{(['pick','buy'] as const).map(key => <label key={key}>Usually {key === 'pick' ? 'request' : 'buy'}
         <select value={pack[key]} onChange={e => setPack({ ...pack, [key]: Number(e.target.value) })}>
@@ -138,20 +161,25 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
       <NumberField name="usual" label={`Usual quantity (${levels[pick].name})`} min={1} initial={i ? i.usual / factor(packaging(i).levels, packaging(i).pick) : 1} />
     </div>
     <div className="columns">
-      <NumberField optional name="threshold" label="Reorder at" initial={i ? i.threshold ?? undefined : 0} />
-      <NumberField optional name="target" label="Target" min={1} initial={i ? i.target ?? undefined : 1} />
+      <NumberField optional name="threshold" label={'Reorder at' + unitLabel} initial={i ? i.threshold ?? undefined : 0} />
+      <NumberField optional name="target" label={'Target' + unitLabel} min={1} initial={i ? i.target ?? undefined : 1} />
     </div>
     <small>Leave both blank to turn off automatic shopping suggestions.</small>
     {options.map((o, n) => <div className="columns" key={n}>
       <label>{n ? 'Alternate' : 'Preferred'} store<input required value={o.store}
         onChange={e => setOptions(options.map((x, j) => j === n ? { ...x, store: e.target.value } : x))} /></label>
-      {n > 0 && <label>Units per pack<input required min="1" type="number" inputMode="numeric" value={o.size || ''}
+      {n > 0 && <label>Units per pack{unitLabel}<input required min="1" type="number" inputMode="numeric" value={o.size || ''}
         onChange={e => setOptions(options.map((x, j) => j === n ? { ...x, size: Number(e.target.value) } : x))} /></label>}
       {n > 0 && <button type="button" onClick={() => setOptions(options.filter((_, j) => j !== n))}>Remove</button>}
     </div>)}
     {options.length < 10 && <button type="button" onClick={() => setOptions([...options, { store: '', size: 1 }])}>Add alternate store</button>}
     {i ? <small>{stock(i)} · Counted {date(i.verified)} · Updated {date(i.updated)}</small> :
-      <><small>Leave blank for an unknown count. Enter 0 for an empty shelf.</small><CountFields levels={levels} /></>}
+      <><small>Leave blank for an unknown count. Enter 0 for an empty shelf.</small><CountFields levels={levels} onChange={n => setEnteredCount(n !== null)} /></>}
+    {changingUnit && complete && <div className="notice">
+      <p>{i.stock === null ? 'Count stays unknown.' : `Keep the saved count as ${quantity(smallUnit, i.stock)}.`}</p>
+      {split && i.stock !== null && <p>{countBreakdown(levels, i.stock)}</p>}
+      <label key={JSON.stringify([pack, options])}><input type="checkbox" name="keepUnits" required /> I confirm the count, request quantity, reorder settings and pack sizes shown. No counts will be multiplied.</label>
+    </div>}
     <details open={!!upc || !!costco || !!url}>
       <summary>Barcode & retailer details</summary>
       <label>UPC / EAN<input inputMode="numeric" pattern="([0-9]{8}|[0-9]{12,14})" value={upc} onChange={e => setUpc(e.target.value)} /></label>

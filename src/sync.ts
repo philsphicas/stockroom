@@ -20,7 +20,7 @@ export async function api<T>(path: string, data?: unknown): Promise<T> {
   return response.json<T>()
 }
 type Snapshot = { device: Device; state: State; revision: number; synced: number }
-type Entry = { cmd: Command; device: string; time: number; error?: string; photo?: ArrayBuffer }
+type Entry = { cmd: Command; device: string; time: number; error?: string; photo?: ArrayBuffer; unit?: string }
 interface Store extends DBSchema {
   snapshot: { key: string; value: Snapshot }
   queue: { key: number; value: Entry }
@@ -277,7 +277,9 @@ export function useSync() {
       const cache = await caches.open('photos')
       await cache.put('/api/photos/' + cmd.action.item.photo, new Response(photo, { headers: { 'X-Stockroom-Photo': 'jpeg' } }))
     }
-    const entry = { cmd, device: snapshot.device.id, time, photo: await photo?.arrayBuffer() }
+    const unit = action.type === 'request' || action.type === 'count' || action.type === 'take'
+      ? snapshot.state.items.find(i => i.id === action.item)?.unit : undefined
+    const entry = { cmd, device: snapshot.device.id, time, unit, photo: await photo?.arrayBuffer() }
     const tx = await begin(['queue'], 'readwrite')
     const [key] = await Promise.all([tx.store.add(entry), tx.done])
     // The change is durable. Never ask the user to repeat it if the subsequent

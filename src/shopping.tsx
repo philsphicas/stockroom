@@ -33,8 +33,16 @@ export function PutAway({ s, send, report }: Props & { report: (e: unknown) => v
 }
 
 type Cart = { id: string; lines: Line[] }
+const gapKey = (i: Item) => i.unitRevision ? `${i.id}:${i.unitRevision}` : i.id
+function storedCart(): Cart | Line[] {
+  return JSON.parse(localStorage.getItem('cart') ?? '[]')
+}
+export function inLocalCart(item: string) {
+  const saved = storedCart()
+  return (Array.isArray(saved) ? saved : saved.lines).some(line => line.item === item)
+}
 function readCart(): Cart {
-  const saved: Cart | Line[] = JSON.parse(localStorage.getItem('cart') ?? '[]')
+  const saved = storedCart()
   if (!Array.isArray(saved)) return saved
   const cart = { id: crypto.randomUUID(), lines: saved }
   localStorage.setItem('cart', JSON.stringify(cart))
@@ -78,7 +86,7 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
   }
   useEffect(() => {
     const remaining = Object.fromEntries(Object.entries(gaps).filter(([id, goal]) => {
-      const i = s.items.find(i => i.id === id)
+      const i = s.items.find(i => gapKey(i) === id)
       return i && (plan(s, i).reserve ?? goal) < goal
     }))
     if (Object.keys(remaining).length !== Object.keys(gaps).length) saveGaps(remaining)
@@ -89,7 +97,8 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
   function product(i: Item) {
     const { pack, packs, reserve, requested, pending } = plan(s, i, store)
     const inCart = cart.find(l => l.item === i.id)
-    const gap = reserve === null || !gaps[i.id] ? 0 : Math.max(0, gaps[i.id] - reserve)
+    const goal = gaps[gapKey(i)]
+    const gap = reserve === null || !goal ? 0 : Math.max(0, goal - reserve)
     const amount = Math.max(packs, Math.ceil(gap / pack.size))
     const packageName = i.packaging && pack.store === i.options[0].store ? i.packaging.levels[i.packaging.buy].name : 'pack'
     return <div className="buy" key={i.id}>
@@ -102,14 +111,14 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
         <p>{reserve === null ? 'Verify before buying.' :
           `Reserve ${reserve}${amount ? ` → ${reserve + amount * pack.size} after ${amount} × ${pack.size}` : i.target === null ? '' : ' · above reorder point'}`}</p>
         <small>{pack.store} · {units(i, pack.size)} per {packageName}</small>
-        {gap > 0 && <button onClick={() => saveGaps({ ...gaps, [i.id]: 0 })}>Still {gap} short · mark sufficient</button>}
+        {gap > 0 && <button onClick={() => saveGaps({ ...gaps, [gapKey(i)]: 0 })}>Still {gap} short · mark sufficient</button>}
         {i.costco ? <><a target="_blank" rel="noreferrer" href={i.url || `https://www.costco.com/s?keyword=${i.costco}`}>Costco #{i.costco} ↗</a>
           <button className="plain" aria-label="Copy item number" onClick={() => navigator.clipboard.writeText(i.costco).then(() => setMessage('Copied item number.'), e => setMessage(String(e)))}>
           <Copy size={15} /></button></> : i.url && <a target="_blank" rel="noreferrer" href={i.url}>Retailer page</a>}
       </div>
       </div>
       <button className={inCart ? '' : 'primary'} onClick={() => inCart ? setModal('cart') :
-        update([...cart, { item: i.id, extra: null, store: pack.store, packs: amount || 1, size: pack.size }])}>
+        update([...cart, { item: i.id, extra: null, store: pack.store, packs: amount || 1, size: pack.size, unitRevision: i.unitRevision }])}>
         {inCart ? <><Check size={16} /> In cart</> : i.packaging ? `Add ${quantity(packageName, amount || 1)}` : `Add ${amount || 1} × ${pack.size}`}</button>
     </div>
   }
@@ -131,7 +140,7 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       const list = items.filter(i => {
         const { group: category, reserve, requested } = plan(s, i)
         if (category === 'No reorder rule' && !query.trim() && !requested) return false
-        return (category === 'Have enough' && reserve !== null && gaps[i.id] > reserve ? 'Finish this trip' : category) === group
+        return (category === 'Have enough' && reserve !== null && gaps[gapKey(i)] > reserve ? 'Finish this trip' : category) === group
       })
       if (!list.length) return null
       return <section key={group}><h2>{group} <small>{list.length}</small></h2>{list.map(product)}</section>
@@ -147,8 +156,9 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       for (const l of lines) {
         const i = s.items.find(i => i.id === l.item)
         if (!i) continue
+        if (l.unitRevision !== i.unitRevision) throw new Error(`${i.name}: counting unit changed. Remove it and add it again.`)
         const { reserve, packs } = plan(s, i)
-        if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[i.id] = i.target
+        if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[gapKey(i)] = i.target
       }
       await navigator.locks.request('stockroom-cart', async () => {
         if (cartChanged()) return

@@ -42,7 +42,11 @@ Projected reserve is physical units minus requests plus unallocated purchases. A
 
 Use **Add item** to enter a Costco URL or item number, choose a photo, or read a barcode from a picture. The app checks for matches in the household, not an external catalog. Confirm the code and package size yourself. UPC/EAN and Costco numbers are independent strings. You can save a photo alone and finish the details later.
 
-Define units from smallest to largest, entering how many of the previous unit each contains. Choose which units to request and buy. **Initial inventory** (**Count** on phones) shows only uncounted items. With six rolls per pack and five packs per case, enter one full case, two additional packs and three loose rolls for 45 rolls. **Count zero** records an empty shelf; **Skip** leaves the count unknown.
+Start with the package you buy and choose **Subdivide unit**. Leave **Package** as item, set **Smaller unit** to carton and **Contains** to 6. The defaults request cartons and buy whole items. A saved count of 9 stays 9 cartons (1 item and 3 loose cartons), not 9 packages. Subdivide again for more levels: an item can contain 5 packs, each containing 6 rolls.
+
+Review the saved count, request quantity, reorder settings and alternate pack sizes in the new units before confirming. If the old count actually represented whole packages, recount after saving. Sync pending work, remove the item from the cart, resolve requests and put away purchases first. Changes sent later using the old units require review.
+
+You can also start with the smallest unit and choose **+ Add larger unit**. **Initial inventory** (**Count** on phones) shows only uncounted items. With six rolls per pack and five packs per case, enter one full case, two additional packs and three loose rolls for 45 rolls. **Count zero** records an empty shelf; **Skip** leaves the count unknown.
 
 Choose **Refrigerator** or **Freezer** in an item's category to separate cold storage from pantry goods. Changing categories does not change counts or shopping rules.
 
