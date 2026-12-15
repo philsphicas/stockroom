@@ -35,6 +35,18 @@ test('two taps before the first request commits create one request and one undo'
   await expect(tile.locator('.cta')).toHaveText('Request')
 })
 
+test('rapid additions in one tab keep both products without duplicating either', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Shopping', { exact: true }).click()
+  const add = page.locator('.buy button.primary')
+  await expect(add.nth(1)).toBeVisible()
+  await add.evaluateAll(buttons => {
+    for (const n of [0, 1, 0]) (buttons[n] as HTMLButtonElement).click()
+  })
+  await expect(page.getByText('Cart (2)')).toBeVisible()
+  await expect(page.getByText(/changed in another tab/)).toHaveCount(0)
+})
+
 test('a backlog above the allocation limit can be shelved in bounded batches', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('.tile').first()).toBeVisible()

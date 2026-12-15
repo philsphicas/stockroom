@@ -259,7 +259,9 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
             return (old[k] ?? fallback) === (a.item[k] ?? fallback)
           })
         }
-        Object.assign(old, a.item)
+        const merged = item.safeParse({ ...old, ...a.item, packaging: a.item.packaging ?? old.packaging })
+        if (!merged.success) throw new Conflict(merged.error.issues.map(issue => issue.message).join(' '))
+        Object.assign(old, merged.data)
         touch(old)
       } else {
         const i = { ...a.item, stock: null, counted: null, verified: null, updated: now, check: false, version: id }

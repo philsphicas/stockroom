@@ -171,6 +171,10 @@ test('subdivision keeps the exact stock, count history and rules while buying wh
   assert.equal(updated.target, i.target)
   assert.equal(plan(split, updated).pack.size, 6)
   assert.deepEqual(updated.options[1], i.options[1])
+  const { packaging, ...partial } = updated
+  const edit = { ...save, previous: updated.version, item: partial }
+  assert.deepEqual(run(split, edit).items.find(x => x.id === i.id)?.packaging, packaging)
+  assert.throws(() => run(split, { ...edit, item: { ...partial, options: [{ store: 'Market', size: 12 }] } }), /default packages/)
   assert.deepEqual(run(split, { type: 'undo', event: updated.version }).items, base.items)
 })
 

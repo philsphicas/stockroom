@@ -330,16 +330,25 @@ export function useSync() {
       setRecent(cmd)
       return
     }
-    const state = apply(snapshot.state, cmd, snapshot.device, time)
-    if (photo && cmd.action.type === 'save' && cmd.action.item.photo && window.caches) {
-      const cache = await caches.open('photos')
-      await cache.put('/api/photos/' + cmd.action.item.photo, new Response(photo, { headers: { 'X-Stockroom-Photo': 'jpeg' } }))
-    }
     const unit = action.type === 'request' || action.type === 'count' || action.type === 'take'
       ? snapshot.state.items.find(i => i.id === action.item)?.unit : undefined
     const entry = { cmd, device: snapshot.device.id, time, unit, photo: await photo?.arrayBuffer() }
-    const tx = await begin(['queue'], 'readwrite')
-    const [key] = await Promise.all([tx.store.add(entry), tx.done])
+    const tx = await begin(['snapshot', 'queue'], 'readwrite')
+    const pending = tx.objectStore('queue')
+    const [cached, rows] = await Promise.all([tx.objectStore('snapshot').get('current'), pending.getAll()])
+    if (!cached || cached.device.id !== entry.device || localStorage.getItem('signed-out'))
+      throw new Error('Enrollment changed. Refresh before making changes.')
+    const state = apply(replay(cached, rows), cmd, cached.device, time)
+    const [key] = await Promise.all([pending.add(entry), tx.done])
+    if (photo && cmd.action.type === 'save' && cmd.action.item.photo && window.caches) {
+      try {
+        const cache = await caches.open('photos')
+        await cache.put('/api/photos/' + cmd.action.item.photo, new Response(photo, { headers: { 'X-Stockroom-Photo': 'jpeg' } }))
+      } catch {
+        invalidate()
+        setError('Photo saved for sync, but its offline preview is unavailable. Reconnect to refresh it.')
+      }
+    }
     // The change is durable. Never ask the user to repeat it if the subsequent
     // read fails; sync will rebuild the view from this same queued command.
     try { await renderLocal() }

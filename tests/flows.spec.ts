@@ -28,14 +28,22 @@ async function checkRequestPosition(p: Page) {
   })
   const before = await position()
   expect(before.scroll).toBeGreaterThan(500)
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  await p.route('**/api/actions', async route => { await gate; await route.continue() }, { times: 1 })
+  await p.evaluate(() => {
+    const original = window.fetch
+    const gate = new Promise<void>(resolve => window.addEventListener('release-action', () => resolve(), { once: true }))
+    window.fetch = async (url, options) => {
+      if (url === '/api/actions') {
+        window.fetch = original
+        await gate
+      }
+      return original(url, options)
+    }
+  })
   try {
     await tile.click()
     await expect(p.locator('.sync-detail')).toHaveText(/1 pending/)
     expect(await position()).toEqual(before)
-  } finally { release() }
+  } finally { await p.evaluate(() => window.dispatchEvent(new Event('release-action'))) }
   await settled(p)
   expect(await position()).toEqual(before)
   await button(p, 'Undo').click()
@@ -121,7 +129,7 @@ test('shared requests, offline trip, checkout, private photo and display access'
       await page.getByLabel('Permissions').selectOption('display')
       await expect(page.getByLabel('Permissions')).toHaveValue('display')
       const code = await page.locator('.pair input').inputValue()
-      expect((await post(p, 'join', { code: original })).status()).toBe(403)
+      expect((await post(p, 'join/start', { code: original })).status()).toBe(403)
       await page.getByLabel('Close', { exact: true }).click()
       await p.addInitScript(() => {
         const match = window.matchMedia.bind(window)
@@ -140,7 +148,9 @@ test('shared requests, offline trip, checkout, private photo and display access'
     await button(p, 'Join household').click()
     await expect(p.getByText('Requested: 2 rolls')).toBeVisible()
     await settled(p)
-    expect((await post(p, 'join', { code: used })).status()).toBe(403)
+    const fresh = await browser.newPage({ baseURL: origin })
+    expect((await post(fresh, 'join/start', { code: used })).status()).toBe(403)
+    await fresh.close()
     const enrolled = (await (await p.request.get('/api/state')).json()).device
     expect(enrolled.role).toBe(role)
     if (role === 'display') {
@@ -255,8 +265,12 @@ test('shared requests, offline trip, checkout, private photo and display access'
   await expect(phone.getByText(/1 pending/)).toBeVisible()
   await phone.context().setOffline(false)
   await settled(phone)
-  await button(phone, 'Put all away').click()
+  await phone.context().setOffline(true)
+  await button(phone, 'Put all away').evaluate((b: HTMLButtonElement) => { b.click(); b.click() })
   await expect(phone.getByRole('dialog').getByText(/14 rolls in stock/)).toBeVisible()
+  await expect(phone.locator('[role=alert]')).toContainText('Entry changed or no longer exists.')
+  await expect(phone.getByText(/1 pending/)).toBeVisible()
+  await phone.context().setOffline(false)
   await settled(phone)
   const cmd = { id: crypto.randomUUID(), action: { type: 'extra', name: 'Test purchase' } }
   const responses = await Promise.all([post(phone, 'actions', cmd), post(phone, 'actions', cmd)])
@@ -392,9 +406,11 @@ test('shared requests, offline trip, checkout, private photo and display access'
   const imagePath = await page.locator('img.picture').getAttribute('src')
   const upper = crypto.randomUUID().toUpperCase()
   const image = await (await page.request.get(imagePath!)).body()
-  expect((await page.request.post(`/api/photos?id=${upper}`, {
-    headers: { Origin: origin, 'Content-Type': 'image/jpeg' }, data: image,
-  })).ok()).toBe(true)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect((await page.request.post(`/api/photos?id=${upper}`, {
+      headers: { Origin: origin, 'Content-Type': 'image/jpeg' }, data: image,
+    })).ok()).toBe(true)
+  }
   expect((await page.request.get(`/api/photos/${upper}`)).ok()).toBe(true)
   await page.getByLabel('Edit Limes').click()
   await page.getByLabel('Item name').fill('')

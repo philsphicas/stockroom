@@ -215,7 +215,11 @@ async function route(req: Request, env: Env) {
     if (bytes.length > 512000 || bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217)
       return problem('Expected a compressed JPEG photo.')
     const id = z.string().uuid().parse(url.searchParams.get('id') ?? crypto.randomUUID())
-    await db.prepare('INSERT OR IGNORE INTO photos (id,jpeg) VALUES (?,?)').bind(id, bytes.buffer).run()
+    const [insert, active] = await db.batch([
+      db.prepare(`INSERT OR IGNORE INTO photos (id,jpeg) SELECT ?,? WHERE ${member}`).bind(id, bytes.buffer, device.id),
+      db.prepare(`SELECT 1 WHERE ${member}`).bind(device.id),
+    ])
+    if (!insert.meta.changes && !active.results.length) return problem('Enrollment expired. Sign in again.', 401)
     return json({ id })
   }
   if (!post && path === 'devices') return json((await db.prepare(`SELECT id,name,role,expires FROM active_devices

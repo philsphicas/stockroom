@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, ShoppingCart } from 'lucide-react'
 import { batchLimit, plan, requestFor, type Item, type Line, type State } from './model'
 import { date, Dialog, matches, NumberField, Picture, quantity, stock, units, value, type Props } from './ui'
@@ -54,47 +54,53 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
 }) {
   const [store, setStore] = useState('')
   const [revision, setCart] = useState(readCart)
+  const lastEdit = useRef<string | undefined>(undefined)
   const cart = revision.lines
   const [modal, setModal] = useState('')
   const [message, setMessage] = useState('')
   const [gaps, setGaps] = useState<Record<string, number>>(() => JSON.parse(sessionStorage.getItem('gaps') ?? '{}'))
-  async function cartChanged() {
-    const latest = readCart()
-    if (latest.id !== revision.id) {
+  async function cartChanged(latest: Cart, editing = false) {
+    if (latest.id !== revision.id && !(editing && latest.id === lastEdit.current)) {
       setCart(latest)
       setModal('')
       setMessage('Cart changed in another tab. Review the updated cart.')
       return true
     }
-    if (!cart.length) return false
-    const { checkedOut, extras } = await cartSnapshot(revision.id)
-    const remaining = cart.filter(l => !l.extra || extras.has(l.extra))
-    if (!checkedOut && remaining.length === cart.length) return false
+    if (!latest.lines.length) return false
+    const { checkedOut, extras } = await cartSnapshot(latest.id)
+    const remaining = latest.lines.filter(l => !l.extra || extras.has(l.extra))
+    if (!checkedOut && remaining.length === latest.lines.length) return false
     setModal('')
     storeCart(checkedOut ? [] : remaining)
     setMessage(checkedOut ? 'This checkout was already submitted. Check pending changes before buying again.' :
       'Removed one-off purchases that are no longer on the shopping list. Review your cart.')
     return true
   }
-  function storeCart(lines: Line[]) {
+  function storeCart(lines: Line[], editing = false) {
     const next = { id: crypto.randomUUID(), lines }
     localStorage.setItem('cart', JSON.stringify(next))
+    lastEdit.current = editing ? next.id : undefined
     setCart(next)
   }
-  function update(lines: Line[]) {
-    if (lines.length > batchLimit && lines.length > cart.length) {
-      setMessage(`The cart holds ${batchLimit} lines. Check out or remove an entry before adding another.`)
-      return
-    }
+  function update(line: Line, remove = false) {
     void navigator.locks.request('stockroom-cart', async () => {
-      if (!await cartChanged()) storeCart(lines)
+      const latest = readCart()
+      if (await cartChanged(latest, true)) return
+      const matches = (l: Line) => l.item === line.item && l.extra === line.extra
+      if (remove) return storeCart(latest.lines.filter(l => !matches(l)), true)
+      if (latest.lines.some(matches)) return
+      if (latest.lines.length >= batchLimit) {
+        setMessage(`The cart holds ${batchLimit} lines. Check out or remove an entry before adding another.`)
+        return
+      }
+      storeCart([...latest.lines, line], true)
     }).catch(e => setMessage(String(e)))
   }
   useEffect(() => {
     if (!cart.length) return
     void navigator.locks.request('stockroom-cart', async () => {
-      if (readCart().id !== revision.id) return
-      await cartChanged()
+      const latest = readCart()
+      if (latest.id === revision.id) await cartChanged(latest)
     }).catch(e => setMessage(String(e)))
   }, [s.extras, revision])
   function saveGaps(next: Record<string, number>) {
@@ -135,7 +141,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
       </div>
       </div>
       <button className={inCart ? '' : 'primary'} onClick={() => inCart ? setModal('cart') :
-        update([...cart, { item: i.id, extra: null, store: pack.store, packs: amount || 1, size: pack.size, unitRevision: i.unitRevision }])}>
+        update({ item: i.id, extra: null, store: pack.store, packs: amount || 1, size: pack.size, unitRevision: i.unitRevision })}>
         {inCart ? <><Check size={16} /> In cart</> : i.packaging ? `Add ${quantity(packageName, amount || 1)}` : `Add ${amount || 1} × ${pack.size}`}</button>
     </div>
   }
@@ -151,7 +157,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
     {s.extras.map(e => <div className="line" key={e.id}><strong className="grow">{e.name}</strong>
       <button disabled={cart.some(l => l.extra === e.id)} onClick={() => send({ type: 'remove', extra: e.id }).catch(e => setMessage(String(e)))}>Remove</button>
       <button disabled={cart.some(l => l.extra === e.id)}
-        onClick={() => update([...cart, { extra: e.id, item: null, packs: 1, size: 1, store: store || 'Other' }])}>Add to cart</button>
+        onClick={() => update({ extra: e.id, item: null, packs: 1, size: 1, store: store || 'Other' })}>Add to cart</button>
     </div>)}
     {['Needed', 'Low', 'Restock', 'Finish this trip', 'Check group rules', 'Check count', 'Have enough', 'No reorder rule'].map(group => {
       const list = items.filter(i => {
@@ -179,7 +185,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
         if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[gapKey(i)] = i.target
       }
       await navigator.locks.request('stockroom-cart', async () => {
-        if (await cartChanged()) return
+        if (await cartChanged(readCart())) return
         await send({ type: 'buy', lines }, undefined, revision.id)
         storeCart([])
         saveGaps(next)
@@ -187,7 +193,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
     }}>
       <small>Only confirm what you actually bought. Adjust the store and pack size for substitutions.</small>
       {cart.map((l, n) => <section key={l.item ?? l.extra}>
-        <div className="row"><strong>{nameOf(l)}</strong><button type="button" onClick={() => update(cart.filter(x => x !== l))}>Remove</button></div>
+        <div className="row"><strong>{nameOf(l)}</strong><button type="button" onClick={() => update(l, true)}>Remove</button></div>
         <label>Store<input name={`store${n}`} required defaultValue={l.store} /></label>
         <div className="columns"><NumberField name={`packs${n}`} label="Packs" min={1} initial={l.packs} />
           <NumberField name={`size${n}`} label="Units per pack" min={1} initial={l.size} /></div>
