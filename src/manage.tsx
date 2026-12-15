@@ -3,7 +3,7 @@ import { Camera, ScanBarcode, X } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { categories, factor, type Device, type Item, type State } from './model'
 import { CountFields, formTotal, packaging } from './counting'
-import { api } from './sync'
+import { api, preview } from './sync'
 import { date, Dialog, NumberField, Picture, quantity, stock, value, type Props } from './ui'
 
 async function photo(file: File) {
@@ -102,7 +102,7 @@ export function ItemForm({ i, close, send, s, count }: Props & { i?: Item; close
     {i && <div className="buy"><div className="row"><Picture i={i} /><div><h3>{i.name}</h3><p>{i.spec}</p></div><button type="button" onClick={count}>Count</button></div></div>}
     {!i && <div className="row"><label>Costco URL or item number<input value={lookup} onChange={e => setLookup(e.target.value)} /></label>
       <button type="button" onClick={identify}>Use link or number</button></div>}
-    <label><Camera size={17} /> Product photo<input name="photo" type="file" accept="image/*" onChange={e => setPicture(e.target.files?.[0])} /></label>
+    {!preview && <label><Camera size={17} /> Product photo<input name="photo" type="file" accept="image/*" onChange={e => setPicture(e.target.files?.[0])} /></label>}
     {preview && picture && <img className="product" src={preview} alt="New product" />}
     <label><ScanBarcode size={18} /> Scan barcode photo<input type="file" accept="image/*" capture="environment"
       onChange={e => { if (e.target.files?.[0]) void scan(e.target.files[0]) }} /></label>

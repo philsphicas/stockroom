@@ -58,12 +58,29 @@ Use a dedicated Worker and a new D1 database. Keep their configuration in ignore
 
 For the first browser only, run `node scripts/invite-owner.mjs | pbcopy` on a trusted Mac signed into Wrangler. Paste into **One-time invitation code** on the deployed site and choose **Join household** within 15 minutes. Only the code digest is sent to D1. The command refuses to issue another code while an invitation is active or a browser is enrolled. Use **Household access** for subsequent browsers.
 
+Enrollment, offline actions and cached data are specific to each hostname. When adding a custom domain, keep the previous address working. Sync pending changes there, create an invitation and enter its code on the new site. The QR opens the hostname that issued it.
+
+### Cloudflare Workers Builds
+
+Connect the existing Worker to GitHub under **Settings → Builds** with root `/`, production branch `main` and **Enable Preview Builds**. Use the new Worker Previews, not version URLs. Use these commands with the lockfile's Wrangler:
+
+| Setting | Command |
+| --- | --- |
+| Build (both) | `npm test && npm run build` |
+| Production deploy | `npm run deploy:production` |
+| Preview | `npm run build:preview && npx wrangler preview --config wrangler.preview.jsonc --worker-name "$STOCKROOM_WORKER" --ignore-base-config` |
+
+Set `STOCKROOM_WORKER` to the existing Worker name for both builds. Set `STOCKROOM_DATABASE_ID` to the existing D1 UUID **only in production build settings**. Use a separate preview build token without D1 or storage permissions. Keep preview variables, secrets and bindings otherwise empty. Only allow trusted branches in the connected repository to build; never run untrusted fork code with deployment credentials. Enable Preview URLs on `workers.dev` only. Manage production custom domains separately.
+
+The production command requires a Workers Builds run on `main`, a compiled app and explicit configuration. It does not migrate or seed the database. An initial README-only checkout cannot deploy. Non-production pushes build a static sample app without the Worker API, household enrollment or photo uploads. Preview changes stay in that browser on that preview origin.
+
 ## Checks
 
 ```sh
 npm test
 npx playwright install webkit
 npm run test:browser
+npm run build:preview && STATIC_PREVIEW=1 npx playwright test preview.spec.ts
 ```
 
 The browser check builds the app and runs isolated Wrangler storage on port 8795. It exercises desktop and touch-sized WebKit views, display permissions, offline reloads, retries, conflicts, checkout, split allocation and cached photos. It does not replace testing camera capture, pinned-page sessions and sleep/wake on actual devices.

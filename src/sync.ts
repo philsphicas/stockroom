@@ -1,6 +1,8 @@
 import { openDB, type DBSchema } from 'idb'
 import { useEffect, useState } from 'react'
-import { apply, command, type Action, type Command, type Device, type State } from './model'
+import { apply, command, empty, type Action, type Command, type Device, type State } from './model'
+
+export const preview = import.meta.env.MODE === 'preview'
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public bootstrap = false) { super(message) }
@@ -23,7 +25,7 @@ interface Store extends DBSchema {
   snapshot: { key: string; value: Snapshot }
   queue: { key: number; value: Entry }
 }
-const db = openDB<Store>('stockroom', 1, {
+const db = openDB<Store>(preview ? 'stockroom-preview' : 'stockroom', 1, {
   upgrade(store) {
     store.createObjectStore('snapshot')
     store.createObjectStore('queue', { autoIncrement: true })
@@ -92,6 +94,17 @@ export function useSync() {
     if (busy.active) { busy.again = true; return }
     busy.active = true
     try {
+      if (preview) {
+        const tx = (await db).transaction('snapshot', 'readwrite')
+        if (!await tx.store.get('current')) {
+          const device: Device = { id: crypto.randomUUID(), name: 'Preview', role: 'member' }
+          const state = apply(empty(), { id: crypto.randomUUID(), action: { type: 'demo', withRequests: true } }, device, Date.now())
+          await tx.store.add({ device, state, revision: 0, synced: Date.now() }, 'current')
+        }
+        await tx.done
+        await renderLocal()
+        return
+      }
       await renderLocal()
       if (!navigator.onLine) {
         setOnline(false)
@@ -154,6 +167,18 @@ export function useSync() {
     if (!snapshot) return
     const cmd = command.parse({ id: crypto.randomUUID(), action })
     const time = Date.now()
+    if (preview) {
+      if (photo) throw new Error('Photo uploads are unavailable in previews.')
+      const tx = (await db).transaction('snapshot', 'readwrite')
+      const current = await tx.store.get('current')
+      if (!current) throw new Error('Reload the preview to restart.')
+      const state = apply(current.state, cmd, current.device, time)
+      await tx.store.put({ ...current, state, revision: current.revision + 1, synced: time }, 'current')
+      await tx.done
+      await renderLocal()
+      setRecent(cmd)
+      return
+    }
     apply(snapshot.state, cmd, snapshot.device, time)
     if (photo && cmd.action.type === 'save' && cmd.action.item.photo && window.caches) {
       const cache = await caches.open('photos')

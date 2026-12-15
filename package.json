@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
+    "build:preview": "tsc --noEmit && vite build --mode preview --outDir .wrangler/preview-dist",
+    "deploy:production": "node scripts/builds-production.mjs && wrangler deploy --config .wrangler/builds.json",
     "dev": "npm run build && wrangler d1 migrations apply stockroom --local && wrangler dev --local --ip 127.0.0.1 --var LOCAL_DEMO:true",
     "build:trial": "tsc --noEmit && vite build --outDir .wrangler/trial-dist",
     "trial": "npm run build:trial && wrangler d1 migrations apply stockroom --local --persist-to .wrangler/trial && wrangler dev --local --ip 127.0.0.1 --port 8788 --assets .wrangler/trial-dist --persist-to .wrangler/trial --var LOCAL_DEMO:true --var LAYOUT_TRIAL:true",

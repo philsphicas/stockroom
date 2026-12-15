@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createRoot } from 'react-dom/client'
 import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings, ShoppingBasket, Undo2, Warehouse, X } from 'lucide-react'
 import { categories, plan, requestFor, type Action, type Command, type Item, type Need, type State } from './model'
-import { api, useSync } from './sync'
+import { api, preview, useSync } from './sync'
 import { Access, ItemForm } from './manage'
 import { CountFields, formTotal, Inventory, packaging } from './counting'
 import { PutAway, Shopping } from './shopping'
@@ -208,11 +208,11 @@ function App() {
     (filter === 'Requested' && requestFor(s, x)) || (filter === 'Finish later' && x.unfinished) ||
     (filter === 'Check count' && (x.check || x.stock === null)) || (filter === 'Out of stock' && x.stock === 0))
   const status = <div className="status">
-    <button className={!online || queue.length || !ready ? 'warning' : ''} onClick={() => queue.length ? open({ kind: 'pending' }) : sync()}
+    {preview ? <span>Preview · Sample data in this browser only</span> : <button className={!online || queue.length || !ready ? 'warning' : ''} onClick={() => queue.length ? open({ kind: 'pending' }) : sync()}
       title={`Last sync ${date(snapshot.synced)} · ${queue.length ? 'View pending changes' : 'Refresh'}`}>
       <RefreshCw size={14} /><span>{online ? 'Synced' : 'Offline'} {new Date(snapshot.synced).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
         <span className="sync-detail">{queue.length} pending · {ready ? 'Saved offline' : 'Cache not ready'}</span></span>
-    </button>
+    </button>}
     <button aria-label="Undo" disabled={!undo} onClick={() => undo && action({ type: 'undo', event: undo.event })}><Undo2 size={18} /><span className="wide">Undo</span></button>
   </div>
   const notices = <>
@@ -248,7 +248,7 @@ function App() {
           <div className="bar tools">
             <h1>On the shelves</h1>{searchBox}
             {!display && <button aria-label="Add item" onClick={() => open({ kind: 'item' })}>+ Add item</button>}
-            {!display && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
+            {!display && !preview && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
           </div>
           <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
             {!display && !!archived.length && <button onClick={() => open({ kind: 'archived' })}>Archived ({archived.length})</button>}
