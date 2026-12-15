@@ -38,7 +38,17 @@ The loopback preview cannot be opened from another physical device. A real phone
 
 To start over without recording a pickup, choose **Cancel** beside one request or **Clear requests** and confirm. Both members and displays can do this. Clearing affects only open requests, never counts or purchases. If another browser changes the list before the clear syncs, nothing is cleared and you can review the updated list. Tap the pending count to inspect unsent actions.
 
-Projected reserve is physical units minus requests plus unallocated purchases. At or below the reorder point, suggestions round up to whole packs to reach the target. Alternate stores share the same stock. Partial top-ups above the reorder point are optional for the current shopping session. The cart is local to the browser; confirmed purchases are shared. Unknown or uncertain counts require verification rather than an automatic order. Count unknown stock before shelving new purchases, excluding the unshelved units.
+Projected reserve is physical units minus requests plus unallocated purchases. At or below the reorder point, suggestions round up to whole packs to reach the target. Alternate stores share the same stock. Partial top-ups above the reorder point are optional for the current shopping session. The cart is local to the browser; confirmed purchases are shared. Unknown or uncertain counts require verification rather than an automatic order.
+
+## Stockroom, Catalog and Review
+
+**Stockroom** shows tracked products, including empty shelves. **Catalog** searches all products, including archived ones. **Review** starts with undecided products that have shelf evidence or a purchase in the past six months, excluding the refrigerator and freezer. Shelf evidence comes first. **Show all undecided** includes older, cold and deferred products. A receipt or photograph is never a stock count.
+
+Choose **We have this** to record presence without a number, **We're out of this** to confirm zero, **Don't track this** to keep the product only in Catalog, or **Not sure** to defer. Use **Undo** to reverse a choice, or change tracking later in Catalog. Removing a product from tracking keeps its count and settings but stops suggestions. Resolve requests and purchases first. Requests-only displays see tracked products and cannot change these decisions.
+
+**Count type** accepts exact counts, minimums, estimates, plenty, low, in stock, out or unknown. A pickup reduces a numeric estimate or minimum without making it exact. When the estimate or minimum is exhausted, or only a qualitative status was known, the remainder is unknown, not zero. Putting away a purchase with no numeric starting count establishes a minimum. **I'm not sure** flags an existing observation for verification rather than replacing it.
+
+To make products interchangeable, give them the same **Interchangeable group** and smallest counting unit. Keep one reorder rule in the group. Shopping pools tracked stock, requests and unshelved purchases only for that group; multiple rules or an uncertain count prevent automatic suggestions. Each variant retains its own photo, packaging and stock. Choose **Use substitute** on a request and confirm which product you actually took.
 
 Use **Add item** to enter a Costco URL or item number, choose a photo, or read a barcode from a picture. The app checks for matches in the household, not an external catalog. Confirm the code and package size yourself. UPC/EAN and Costco numbers are independent strings. You can save a photo alone and finish the details later.
 
@@ -56,11 +66,21 @@ Leave **Reorder at** and **Target** blank to disable automatic suggestions. Thos
 
 Wait for **Saved offline** and **0 pending** before disconnecting. The service worker caches the app and resized photos. IndexedDB stores the most recent household state, queued actions and pending JPEGs. The app retries on open, focus, reconnect and every 20 seconds while visible. Device enrollment and access management need a connection. A disconnected device cannot see other shoppers' changes or be remotely wiped. Use trusted browser profiles and avoid private browsing for persistent use.
 
+**Preparing offline access** is normal while photos are cached. If the cache fails, tap the warning to retry. If an older app asks for an update, close all Stockroom tabs and reopen online without clearing site data. The updated app reads the existing pending queue.
+
 Each action has a stable ID. D1 records the event and updates the household snapshot in one conditional SQLite statement. Retries return current state without applying the action twice. An offline retrieval still deducts units after cancellation but never closes a replacement request. Newer counts or insufficient stock leave a visible conflict. Review the original action, reconcile the physical count and any remaining request, then dismiss it. Do not clear browser data while changes are pending.
 
 If your enrollment expires but browser storage survives, pair again with full access. Changes from the old enrollment appear under **Review conflict** and are not replayed automatically. Check the current inventory and re-enter only missing work before dismissing them.
 
 **Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps reversal data for the latest 25 reversible changes. This single-household design is bounded by D1's row size. Superseded photos are not automatically removed.
+
+## Private catalog import
+
+After deploying the updated app, sync all browsers, finish carts and export the household first. On a full member device, choose **Catalog → Import catalog** and select one private JSON file and its referenced JPEGs together. Check the local summary before **Apply import**. A changed household revision requires a fresh preview. The import is not an undoable action. The static sample site cannot import files.
+
+Use a JSON array with one record per product. Supply a `name` and either a `costco` digit string (keep leading zeros) or `costco: ""` and a stable `sourceId`. Optional fields are `category`, `spec`, `lastPurchase` (`YYYY-MM-DD`), `receipts` (number of distinct receipts, not units), `shelf` (short observation), and `photoFile` (selected JPEG filename, at most 512,000 bytes) or `photo` (existing D1 photo UUID). Do not include transaction records, stock or credentials.
+
+New products enter Review unless `catalogOnly: true`. To move a legacy imported placeholder into Review or Catalog only, include `placeholderVersion` from the original import or enrichment, **not** a newly read item version. Omit it for manually created products. Counts, edits, rules, open work, archived items and prior review decisions are protected. Reapplying the same file does not duplicate products or photos. Corrected import metadata can update source-managed fields, not household overrides. Ambiguous matches are rejected. Keep private files and exports out of the repository.
 
 ## Private deployment
 

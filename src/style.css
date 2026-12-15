@@ -119,6 +119,25 @@ footer{flex-wrap:wrap}.pad{padding:16px}
 @media(max-width:350px){header button{padding:5px;font-size:13px}.brand{font-size:19px}.step button{min-width:33px}}
 .tools{flex-wrap:wrap;gap:10px}.tools .search{margin-left:auto}
 @media(max-width:620px){.tools .search{order:3}}
+.manage-tools{gap:2px;flex:none;margin-left:auto}
+.manage-tools:empty{display:none}
+.views{display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.views button{background:none;border:0;border-radius:0;padding:8px 12px;border-bottom:3px solid transparent}
+.views [aria-pressed=true]{color:var(--green);border-color:var(--green)}
+main.browse{display:block}
+.review-head{margin-bottom:16px;flex-wrap:wrap}
+.review-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:16px}
+.review-card{display:flex;flex-direction:column;gap:6px;padding:14px;overflow-wrap:anywhere}
+.review-card .product{height:160px;padding:8px}
+.review-card .evidence{background:var(--mint);padding:6px 9px;border-radius:8px;color:var(--green)}
+.decisions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:auto;padding-top:8px}
+.decisions button{font-size:15px;padding:6px}
+@media(max-width:480px){
+  .views button{font-size:14px;padding-inline:5px;flex:auto}
+  .tools .manage-tools button{padding-inline:6px}
+  .tools .manage-tools{margin-left:auto}
+  .tools .search{flex-basis:100%}
+}
 form .row>*{min-width:0}
 .package{margin:16px 0;border-bottom:1px solid var(--line);padding-bottom:8px}
 .package output{display:block;font-weight:600;color:var(--green);overflow-wrap:anywhere}

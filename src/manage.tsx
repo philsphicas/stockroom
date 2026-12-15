@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Camera, ScanBarcode, X } from 'lucide-react'
 import { QRCodeCanvas } from 'qrcode.react'
 import { baseUnit, categories, factor, type Device, type Item, type State } from './model'
-import { countBreakdown, CountFields, formTotal, packaging } from './counting'
+import { countBreakdown, Observation, observation, packaging } from './counting'
+import { tracked } from './catalog'
 import { api, preview } from './sync'
 import { inLocalCart } from './shopping'
 import { date, Dialog, NumberField, Picture, quantity, stock, value, type Props } from './ui'
@@ -69,7 +70,7 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
         (ref.url && !ref.costco && x.url.split('?')[0] === ref.url.split('?')[0]))
       setCostco(found?.costco ?? ref.costco)
       setUrl(found?.url ?? ref.url)
-      setStatus(found ? `Already on shelves: ${found.name} · ${found.spec ?? ''}` :
+      setStatus(found ? `Already in catalog: ${found.name} · ${found.spec ?? ''}` :
         'Link saved for review. Add a photo or name and check the package details. Product page IDs are not item numbers.')
     } catch (e) { setStatus(String(e)) }
   }
@@ -106,8 +107,10 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
     if (!levels.every(l => l.name.trim()) || new Set(levels.map(l => l.name.trim().toLowerCase())).size !== levels.length)
       throw new Error('Choose a different name for each unit.')
     const category = categories.find(c => c === data.get('category'))
-    await send({ type: 'save', keepUnits: changingUnit ? true : undefined, previous: i?.version ?? null, initial: i ? null : formTotal(data, levels), item: {
+    const initial = i ? null : observation(data, levels, true)
+    await send({ type: 'save', keepUnits: changingUnit ? true : undefined, previous: i?.version ?? null, initial: initial?.amount ?? null, precision: initial?.precision, item: {
       id: i?.id ?? crypto.randomUUID(), name: title, unit: levels[0].name, packaging: pack,
+      group: value(data, 'group'),
       category, spec: value(data, 'spec'), unfinished: !name.trim() || data.has('unfinished'),
       aliases: value(data, 'aliases'), photo: jpeg ? crypto.randomUUID() : i?.photo ?? null, upc, outer: data.has('outer'),
       ...link, options: [{ store: options[0].store, size: factor(levels, buy) }, ...options.slice(1)],
@@ -116,7 +119,7 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
       target: data.get('target') ? Number(data.get('target')) : null,
     } }, jpeg)
   }}>
-    {i && <div className="buy"><div className="row"><Picture i={i} /><div><h3>{i.name}</h3><p>{i.spec}</p></div><button type="button" onClick={count}>Count</button></div></div>}
+    {i && <div className="buy"><div className="row"><Picture i={i} /><div><h3>{i.name}</h3><p>{i.spec}</p></div>{tracked(i) && <button type="button" onClick={count}>Count</button>}</div></div>}
     {!i && <div className="row"><label>Costco URL or item number<input value={lookup} onChange={e => setLookup(e.target.value)} /></label>
       <button type="button" onClick={identify}>Use link or number</button></div>}
     {!preview && <label><Camera size={17} /> Product photo<input name="photo" type="file" accept="image/*" onChange={e => setPicture(e.target.files?.[0])} /></label>}
@@ -130,6 +133,9 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
     <label><input type="checkbox" name="unfinished" defaultChecked={i?.unfinished} /> Finish details later</label>
     <label>Category<select name="category" defaultValue={i?.category ?? 'Other'}>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
     <label>Other names<input name="aliases" defaultValue={i?.aliases} /></label>
+    <label>Interchangeable group (optional)<input name="group" list="groups" maxLength={60} defaultValue={i?.group} /></label>
+    <datalist id="groups">{[...new Set(s.items.flatMap(x => x.group ? [x.group] : []))].map(g => <option key={g}>{g}</option>)}</datalist>
+    <small>Use the same name only for substitutes with the same counting unit. Keep one reorder rule for the group. Each product keeps its own count and photo.</small>
     <div className="package">
       {rows.map(({ level: l, index: j }) => <div className={j ? 'level' : 'level base'} key={j}>
         <label>{split && j <= split.depth ? (j === split.depth ? 'Package' : j ? 'Inner package' : 'Smaller unit') : j ? 'Larger unit' : 'Count in'}<select value={unitNames.includes(l.name) ? l.name : '*'}
@@ -174,10 +180,10 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
     </div>)}
     {options.length < 10 && <button type="button" onClick={() => setOptions([...options, { store: '', size: 1 }])}>Add alternate store</button>}
     {i ? <small>{stock(i)} · Counted {date(i.verified)} · Updated {date(i.updated)}</small> :
-      <><small>Leave blank for an unknown count. Enter 0 for an empty shelf.</small><CountFields levels={levels} onChange={n => setEnteredCount(n !== null)} /></>}
+      <><small>Leave blank for an unknown count. Enter 0 for an empty shelf.</small><Observation levels={levels} onChange={n => setEnteredCount(n !== null)} /></>}
     {changingUnit && complete && <div className="notice">
-      <p>{i.stock === null ? 'Count stays unknown.' : `Keep the saved count as ${quantity(smallUnit, i.stock)}.`}</p>
-      {split && i.stock !== null && <p>{countBreakdown(levels, i.stock)}</p>}
+      <p>Keep the saved count: {stock({ ...i, unit: smallUnit, packaging: pack })}.</p>
+      {split && i.stock !== null && <p>{i.precision === 'at least' ? 'At least ' : i.precision === 'approx' ? 'About ' : ''}{countBreakdown(levels, i.stock)}</p>}
       <label key={JSON.stringify([pack, options])}><input type="checkbox" name="keepUnits" required /> I confirm the count, request quantity, reorder settings and pack sizes shown. No counts will be multiplied.</label>
     </div>}
     <details open={!!upc || !!costco || !!url}>

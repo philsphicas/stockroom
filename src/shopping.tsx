@@ -51,8 +51,7 @@ function readCart(): Cart {
 export function Shopping({ s, send, query }: Props & { query: string }) {
   const [store, setStore] = useState('')
   const [revision, setCart] = useState(readCart)
-  const storedCart = revision.lines
-  const cart = storedCart.filter(l => !l.item || s.items.some(i => i.id === l.item))
+  const cart = revision.lines
   const [modal, setModal] = useState('')
   const [message, setMessage] = useState('')
   const [gaps, setGaps] = useState<Record<string, number>>(() => JSON.parse(sessionStorage.getItem('gaps') ?? '{}'))
@@ -74,12 +73,6 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       if (!cartChanged()) storeCart(lines)
     }).catch(e => setMessage(String(e)))
   }
-  useEffect(() => {
-    if (cart.length !== storedCart.length) {
-      update(cart)
-      setMessage('An item no longer on the shelves was removed from this cart.')
-    }
-  }, [s, storedCart])
   function saveGaps(next: Record<string, number>) {
     sessionStorage.setItem('gaps', JSON.stringify(next))
     setGaps(next)
@@ -95,10 +88,10 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
   const items = s.items.filter(i => matches(i, query) && (!store || i.options.some(o => o.store === store)))
   const nameOf = (l: Line) => s.items.find(i => i.id === l.item)?.name ?? s.extras.find(e => e.id === l.extra)?.name ?? 'Removed entry'
   function product(i: Item) {
-    const { pack, packs, reserve, requested, pending } = plan(s, i, store)
+    const { pack, packs, reserve, requested, pending, multiple } = plan(s, i, store)
     const inCart = cart.find(l => l.item === i.id)
     const goal = gaps[gapKey(i)]
-    const gap = reserve === null || !goal ? 0 : Math.max(0, goal - reserve)
+    const gap = multiple || reserve === null || !goal ? 0 : Math.max(0, goal - reserve)
     const amount = Math.max(packs, Math.ceil(gap / pack.size))
     const packageName = i.packaging && pack.store === i.options[0].store ? i.packaging.levels[i.packaging.buy].name : 'pack'
     return <div className="buy" key={i.id}>
@@ -106,9 +99,9 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       <Picture i={i} />
       <div className="grow"><h3>{i.name}</h3>
         <p>{i.spec}</p>
-        <small>{stock(i)} · {requested} requested · {pending} bought</small>
+        <small>{stock(i)} · {i.group && `${i.group} group: `}{requested} requested · {pending} bought</small>
         <small>{i.verified ? `Counted ${date(i.verified)}` : 'Never counted'} · {i.target === null ? 'No reorder rule' : `Reorder at ${i.threshold}, target ${i.target}`}</small>
-        <p>{reserve === null ? 'Verify before buying.' :
+        <p>{multiple ? 'Keep one reorder rule for this group before buying.' : reserve === null ? 'Verify before buying.' :
           `Reserve ${reserve}${amount ? ` → ${reserve + amount * pack.size} after ${amount} × ${pack.size}` : i.target === null ? '' : ' · above reorder point'}`}</p>
         <small>{pack.store} · {units(i, pack.size)} per {packageName}</small>
         {gap > 0 && <button onClick={() => saveGaps({ ...gaps, [gapKey(i)]: 0 })}>Still {gap} short · mark sufficient</button>}
@@ -136,7 +129,7 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       <button disabled={cart.some(l => l.extra === e.id)}
         onClick={() => update([...cart, { extra: e.id, item: null, packs: 1, size: 1, store: store || 'Other' }])}>Add to cart</button>
     </div>)}
-    {['Needed', 'Restock', 'Finish this trip', 'Check count', 'Have enough', 'No reorder rule'].map(group => {
+    {['Needed', 'Low', 'Restock', 'Finish this trip', 'Check group rules', 'Check count', 'Have enough', 'No reorder rule'].map(group => {
       const list = items.filter(i => {
         const { group: category, reserve, requested } = plan(s, i)
         if (category === 'No reorder rule' && !query.trim() && !requested) return false
@@ -155,6 +148,7 @@ export function Shopping({ s, send, query }: Props & { query: string }) {
       const next = { ...gaps }
       for (const l of lines) {
         const i = s.items.find(i => i.id === l.item)
+        if (!i && l.item) throw new Error('A product is no longer tracked. Restore it or remove the line before checkout.')
         if (!i) continue
         if (l.unitRevision !== i.unitRevision) throw new Error(`${i.name}: counting unit changed. Remove it and add it again.`)
         const { reserve, packs } = plan(s, i)

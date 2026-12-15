@@ -107,8 +107,12 @@ async function route(req: Request, env: Env) {
     const bootstrap = local && !await db.prepare('SELECT id FROM devices LIMIT 1').first()
     return json({ error: 'Enrollment required.', bootstrap, email: !!await access() }, 401)
   }
+  const outdated = (state: State) => req.headers.get('X-Stockroom-Snapshot') !== '2' &&
+    state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
+  const update = () => problem('Stockroom has changed. Close all Stockroom tabs and reopen online to sync pending work. Do not clear site data.', 426)
   if (!post && path === 'state') {
     const snapshot = await read(db)
+    if (outdated(snapshot.state)) return update()
     if (trial && snapshot.revision === 0) {
       const id = crypto.randomUUID()
       const now = Date.now()
@@ -130,15 +134,30 @@ async function route(req: Request, env: Env) {
   if (post && path === 'actions') {
     const cmd = command.parse(await req.json())
     if (!allowed(device.role, cmd.action) || (!local && cmd.action.type === 'demo')) return problem('Action unavailable.', 403)
+    const serialized = JSON.stringify(cmd.action)
+    const action = cmd.action.type === 'import' ? JSON.stringify({ type: 'import', digest: await digest(serialized) }) : serialized
     for (let attempt = 0; attempt < 5; attempt++) {
       const snapshot = await read(db)
+      if (outdated(snapshot.state)) return update()
       const seen = await db.prepare('SELECT device,action FROM events WHERE id=?').bind(cmd.id)
         .first<{ device: string; action: string }>()
-      const action = JSON.stringify(cmd.action)
-      if (seen) return seen.device === device.id && seen.action === action
-        ? json({ ...await read(db), device }) : problem('Action ID already in use.', 409)
+      if (seen) {
+        if (seen.device !== device.id || seen.action !== action) return problem('Action ID already in use.', 409)
+        const latest = await read(db)
+        return outdated(latest.state) ? update() : json({ ...latest, device })
+      }
+      if (cmd.action.type === 'import') {
+        if (cmd.action.revision !== snapshot.revision) return problem('Household changed. Preview the file again.', 409)
+        const ids = [...new Set(cmd.action.rows.flatMap(r => r.photo ? [r.photo] : []))]
+        if (ids.length) {
+          const found = await db.prepare('SELECT count(*) AS n FROM photos WHERE id IN (SELECT value FROM json_each(?))')
+            .bind(JSON.stringify(ids)).first<number>('n')
+          if (found !== ids.length) return problem('Upload missing catalog photos before importing.')
+        }
+      }
       const now = Date.now()
       const state = apply(snapshot.state, cmd, device, now)
+      if (outdated(state)) return update()
       const revision = snapshot.revision + 1
       const result = await db.prepare(`INSERT INTO events (id,device,created,action,revision,result)
         SELECT ?,?,?,?,?,? WHERE (SELECT revision FROM household WHERE id=1)=?

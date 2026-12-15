@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { baseUnit, factor, totalUnits, type Item, type Level } from './model'
+import { accuracy, baseUnit, factor, numeric, precision, totalUnits, type Item, type Level, type Precision } from './model'
 import { Picture, quantity, type Props } from './ui'
 
 export function packaging(i: Item) {
@@ -51,21 +51,47 @@ export function CountFields({ levels, onChange }: { levels: Level[]; onChange?: 
 export const formTotal = (data: FormData, levels: Level[]) =>
   totalUnits(levels, levels.map((_, j) => String(data.get(`level${j}`) ?? '')))
 
+export function Observation({ levels, onChange, onKind }: {
+  levels: Level[]; onChange?: (n: number | null) => void; onKind?: (kind: Precision) => void
+}) {
+  const [kind, setKind] = useState<Precision>('exact')
+  return <>
+    <label>Count type<select name="precision" value={kind} onChange={e => {
+      const next = precision.parse(e.target.value)
+      if (numeric(kind) && !numeric(next)) onChange?.(null)
+      setKind(next)
+      onKind?.(next)
+    }}>{precision.options.filter(p => !onKind || p !== 'unknown').map(p =>
+      <option key={p} value={p}>{p === 'approx' ? 'Approximately' : p[0].toUpperCase() + p.slice(1)}</option>)}</select></label>
+    {numeric(kind) && <CountFields levels={levels} onChange={onChange} />}
+  </>
+}
+
+export function observation(data: FormData, levels: Level[], optional = false) {
+  const kind = precision.parse(data.get('precision'))
+  const amount = numeric(kind) ? formTotal(data, levels) : null
+  if (amount === null && kind === 'exact' && optional) return { amount, precision: undefined }
+  if (amount === null && numeric(kind)) throw new Error('Enter the count or choose a nonnumeric status.')
+  return { amount, precision: kind }
+}
+
 export function Inventory({ s, send, close }: Props & { close: () => void }) {
   const [skipped, setSkipped] = useState<string[]>([])
-  const [draft, setDraft] = useState<{ id: string; version: string; amount: number }>()
+  const [draft, setDraft] = useState<{ id: string; version: string; amount: number | null; kind: Precision }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const remaining = s.items.filter(i => i.stock === null)
+  const remaining = s.items.filter(i => accuracy(i) === 'unknown')
   const i = remaining.find(i => !skipped.includes(i.id))
   const changed = draft && draft.id === i?.id && draft.version !== i.version
-  const count = draft && draft.id === i?.id && !changed ? draft.amount : null
+  const current = draft && draft.id === i?.id && !changed ? draft : undefined
+  const count = current?.amount ?? null
+  const kind = current?.kind ?? 'exact'
   const done = s.items.length - remaining.length
-  async function record(amount: number) {
+  async function record(amount: number | null, precision: Precision) {
     if (!i || busy) return
     setBusy(true)
     try {
-      await send({ type: 'count', item: i.id, previous: i.version, amount })
+      await send({ type: 'count', item: i.id, previous: i.version, amount, precision })
       setDraft(undefined)
       setError('')
     } catch (e) { setError(String(e)) }
@@ -76,17 +102,17 @@ export function Inventory({ s, send, close }: Props & { close: () => void }) {
     <progress value={done} max={s.items.length || 1} />
     {i ? <form key={`${i.id}:${i.version}`} onSubmit={e => {
       e.preventDefault()
-      const amount = formTotal(new FormData(e.currentTarget), packaging(i).levels)
-      if (amount !== null && amount > 0) void record(amount)
+      if (current && (!numeric(kind) || count)) void record(count, kind)
     }}>
       <Picture i={i} /><h2>{i.name}</h2><p>{i.spec}</p>
       {changed && <p role="alert">The item changed. Check the units and enter the count again.</p>}
-      <CountFields levels={packaging(i).levels} onChange={amount =>
-        setDraft(amount === null ? undefined : { id: i.id, version: i.version, amount })} />
+      <Observation levels={packaging(i).levels} onChange={amount =>
+        setDraft({ id: i.id, version: i.version, amount, kind })} onKind={next =>
+          setDraft({ id: i.id, version: i.version, amount: numeric(next) ? count : null, kind: next })} />
       {error && <p role="alert">{error}</p>}
-      <button disabled={!count || busy} className="solid">Save & next</button>
+      <button disabled={(numeric(kind) && !count) || busy} className="solid">Save & next</button>
       <div className="bar">
-        <button type="button" disabled={busy || !!count} onClick={() => record(0)}>Count zero</button>
+        <button type="button" disabled={busy || !!count || kind !== 'exact'} onClick={() => record(0, 'exact')}>Count zero</button>
         <button type="button" disabled={busy} onClick={() => { setDraft(undefined); setError(''); setSkipped([...skipped, i.id]) }}>Skip</button>
       </div>
     </form> : <div className="empty">

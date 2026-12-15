@@ -170,6 +170,7 @@ test('shared requests, offline trip, checkout, private photo and display access'
   await display.setViewportSize({ width: 1024, height: 768 })
   await fits(display)
   await expect(display.getByRole('navigation')).toHaveCount(0)
+  await expect(display.locator('.views')).toHaveCount(0)
   await expect(button(display, 'Shopping')).toHaveCount(0)
   await expect(display.getByRole('button', { name: /^I took/ })).toHaveCount(0)
   await button(display, 'Clear requests').click()
@@ -269,6 +270,9 @@ test('shared requests, offline trip, checkout, private photo and display access'
   for (const width of [320, 390, 430, 768]) {
     await phone.setViewportSize({ width, height: 812 })
     await fits(phone)
+    const gear = await button(phone, 'Household access').boundingBox()
+    const add = await button(phone, 'Add item').boundingBox()
+    expect(gear!.y).toBe(add!.y)
   }
   await phone.setViewportSize({ width: 375, height: 812 })
   await requests(phone).click()
@@ -372,6 +376,58 @@ test('shared requests, offline trip, checkout, private photo and display access'
   expect((await read()).items[0].stock).toBe(12)
   await button(phone, 'Dismiss unsent change').click()
   await settled(phone)
+  await checkImport(page, phone)
   await phone.context().close()
   await display.context().close()
 })
+
+async function checkImport(page: Page, phone: Page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await expect(page.locator('.tile').filter({ hasText: 'Paper towels' })).toContainText('12 rolls in stock')
+  const files = [
+    { name: 'samples.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify([
+      { sourceId: 'sample:tomato', costco: '', name: 'Sample tomato', shelf: 'Front row', photoFile: 'sample.jpg' },
+    ])) },
+    { name: 'sample.jpg', mimeType: 'image/jpeg', buffer: await page.locator('.tile').first().screenshot({ type: 'jpeg' }) },
+  ]
+  await button(page, 'Catalog').click()
+  await button(page, 'Import catalog').click()
+  await page.getByLabel('Catalog files').setInputFiles(files)
+  await expect(page.getByText(/1 new · 0 updated/)).toBeVisible()
+  const submitted = page.waitForRequest('**/api/actions')
+  await page.evaluate(() => {
+    const match = Cache.prototype.match
+    Cache.prototype.match = async function (...args) {
+      await new Promise<void>(resolve => window.addEventListener('resume-cache', () => resolve(), { once: true }))
+      return match.apply(this, args)
+    }
+    window.addEventListener('resume-cache', () => { Cache.prototype.match = match }, { once: true })
+  })
+  await button(page, 'Apply import').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.sync-detail')).toContainText('Preparing offline access')
+  await expect(page.locator('.status .warning')).toHaveCount(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('resume-cache')))
+  expect((await page.request.get('/api/state')).status()).toBe(426)
+  const headers = { Origin: new URL(page.url()).origin, 'X-Stockroom-Snapshot': '2' }
+  const data = (await submitted).postDataJSON()
+  expect((await page.request.post('/api/actions', { headers, data })).ok()).toBe(true)
+  expect((await page.request.post('/api/actions', { headers, data: { ...data, id: crypto.randomUUID() } })).status()).toBe(409)
+  await button(page, 'Import catalog').click()
+  await page.getByLabel('Catalog files').setInputFiles(files)
+  await expect(page.getByText(/0 new · 0 updated/)).toBeVisible()
+  await expect(button(page, 'Apply import')).toBeDisabled()
+  await button(page, 'Close').click()
+  await page.locator('.views').getByText('Review').click()
+  await expect.poll(() => page.locator('.review-card img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await settled(page)
+  await page.context().setOffline(true)
+  await button(page, 'We have this').click()
+  await expect(page.locator('.sync-detail')).toContainText('1 pending')
+  await page.reload()
+  await expect(page.locator('.tile').filter({ hasText: 'Sample tomato' })).toContainText('In stock')
+  await page.context().setOffline(false)
+  await settled(page)
+  await phone.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await expect(phone.locator('.tile').filter({ hasText: 'Sample tomato' })).toContainText('In stock')
+}

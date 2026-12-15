@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings, ShoppingBasket, Undo2, Warehouse, X } from 'lucide-react'
-import { categories, plan, requestFor, type Action, type Command, type Item, type Need, type State } from './model'
+import { available, categories, exact, plan, requestFor, substitutes, type Action, type Command, type Item, type Need, type State } from './model'
+import { tracked, undecided } from './catalog'
+import { Review } from './review'
 import { api, preview, useSync } from './sync'
 import { Access, ItemForm } from './manage'
 import { Approve, readApproval, SignIn } from './signin'
-import { CountFields, formTotal, Inventory, packaging } from './counting'
+import { Inventory, Observation, observation, packaging } from './counting'
 import { PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
 import './style.css'
@@ -58,29 +60,34 @@ function describe(s: State, a: Action, originalUnit?: string) {
   if (a.type === 'remove') return 'Remove one-off'
   if (a.type === 'undo') return 'Undo change'
   if (a.type === 'demo') return 'Load samples'
+  if (a.type === 'import') return 'Import catalog'
   const i = s.items.find(i => i.id === a.item)
+  if (a.type === 'review') return `${i?.name ?? 'Product'}: ${a.decision}`
   if (a.type === 'archive') return `${a.archived ? 'Archive' : 'Restore'} ${i?.name ?? 'item'}`
   if (!i && a.type === 'request') return `Errand: ${a.note}`
   const changed = a.type === 'count' ? i?.version !== a.previous : i?.unitRevision !== a.unitRevision
   const unit = originalUnit ?? (changed ? 'in the previous counting unit' : i?.unit ?? '')
-  return `${a.type === 'count' ? 'Count' : a.type === 'take' ? 'Take' : 'Request'} ${i?.name ?? 'item'}: ${a.amount ?? 'unsure'} ${unit}`
+  const kind = a.type === 'count' ? a.precision : undefined
+  const amount = a.amount === null ? kind ?? 'unsure' : `${kind && kind !== 'exact' ? kind + ' ' : ''}${a.amount} ${unit}`
+  return `${a.type === 'count' ? 'Count' : a.type === 'take' ? 'Take' : 'Request'} ${i?.name ?? 'item'}: ${amount}`
 }
 function receipt(s: State, cmd: Command) {
   const a = cmd.action
+  if (a.type === 'review') return `Saved ${s.items.find(i => i.id === a.item)?.name ?? 'product'} in ${a.decision === 'catalog' ? 'Catalog only' : ['review', 'later'].includes(a.decision) ? 'Review' : 'Stockroom'}.`
   if (a.type === 'archive') return a.archived ? 'Item archived. Restore it from Archived.' : 'Item restored to shelves.'
   if (a.type === 'clear') return 'Requests cleared. Stock unchanged.'
   if (a.type === 'edit' && !a.amount) return 'Request canceled. Stock unchanged.'
   if (a.type !== 'take') return
   const i = s.items.find(i => i.id === a.item)
   if (!i) return
-  const remaining = requestFor(s, i)
+  const remaining = s.requests.find(r => r.id === a.request)
   const changed = s.undo.find(u => u.event === cmd.id)?.changes.some(c => c.list === 'requests')
-  const result = !changed ? '' : remaining?.id === a.request
+  const result = !changed ? '' : remaining
     ? ` ${units(i, remaining.amount)} still requested.` : ' Request fulfilled.'
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
 function App() {
-  const { snapshot, send, queue, recent, online, ready, join, email, sync, error, setError, discard } = useSync()
+  const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard } = useSync()
   const [small, setSmall] = useState(compact.matches)
   const [invitation, setInvitation] = useState(readInvite)
   const [emailFailed] = useState(location.hash === '#email-failed')
@@ -95,6 +102,7 @@ function App() {
   const [sheet, setSheet] = useState(location.hash)
   const [shopQuery, searchShop] = useState('')
   const [query, search] = useState('')
+  const [view, setView] = useState('Stockroom')
   const [modal, open] = useState<Modal>()
   const [filter, setFilter] = useState('All items')
   const bar = useRef<HTMLInputElement>(null)
@@ -145,8 +153,9 @@ function App() {
   </main>
   const { device, state } = snapshot
   const archived = state.items.filter(i => i.archived)
-  const s = { ...state, items: state.items.filter(i => !i.archived) }
+  const s = { ...state, items: state.items.filter(tracked) }
   const display = device.role === 'display'
+  const shelves = display || view === 'Stockroom'
   const shopping = !display && sheet === '#shopping'
   const counting = !display && sheet === '#count'
   const showRequests = small && sheet === '#bring'
@@ -158,8 +167,9 @@ function App() {
     <span>{message}</span>
     <button aria-label="Undo last change" onClick={() => action({ type: 'undo', event: recent.id })}><Undo2 size={16} /> Undo</button>
   </div>
-  const items = s.items.filter(i => matches(i, query))
-  const waiting = (i?: Item) => i && (i.stock === null || i.stock === 0 || i.check)
+  const items = (shelves ? s : state).items.filter(i => matches(i, query))
+  const waiting = (i?: Item) => i && !available(i)
+  const takeAmount = (i: Item, amount: number) => exact(i) ? Math.min(amount, i.stock!) : amount
   const putAway = !display && <PutAway s={s} send={send} report={report} />
   const clear = <button className="clear" disabled={!s.requests.length}
     onClick={() => open({ kind: 'clear', requests: s.requests })}>Clear requests</button>
@@ -194,16 +204,19 @@ function App() {
                 <button className="solid" onClick={async () => {
                   if (taking.current.has(r.id)) return
                   taking.current.add(r.id)
-                  try { await action({ type: 'take', amount: Math.min(r.amount, i.stock!), item: i.id, request: r.id, counted: i.counted, unitRevision: i.unitRevision }) }
+                  try { await action({ type: 'take', amount: takeAmount(i, r.amount), item: i.id, request: r.id, counted: i.counted, unitRevision: i.unitRevision }) }
                   finally { taking.current.delete(r.id) }
-                }}>I took {pickup(i, Math.min(r.amount, i.stock!))}</button>
+                }}>I took {pickup(i, takeAmount(i, r.amount))}</button>
                 : <button className="solid" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Done</button>)}
             </div>
             {!display && i && !unavailable && <small className="effect">
-              Deducts {Math.min(r.amount, i.stock!)} from stock and {i.stock! >= r.amount ? 'fulfills this request.' : `leaves ${units(i, r.amount - i.stock!)} requested.`}
+              {exact(i) ? `Deducts ${takeAmount(i, r.amount)} from stock and ${i.stock! >= r.amount ? 'fulfills this request.' : `leaves ${units(i, r.amount - i.stock!)} requested.`}` :
+                'Record only what you took. Remaining stock may need a count.'}
             </small>}
             {!display && i && <div className="bar">
               {!unavailable && <button className="plain text" onClick={() => open({ kind: 'take', r, i })}>Quantity</button>}
+              {substitutes(s, i).some(x => x !== i && available(x)) &&
+                <button className="plain text" onClick={() => open({ kind: 'take', r, i })}>Use substitute</button>}
               <button className="plain text" onClick={() => open({ kind: 'missing', i })}>Not found</button>
             </div>}
           </div>)}
@@ -222,16 +235,16 @@ function App() {
     </>
   }
   const i = modal?.i, r = modal?.r
-  const filters = ['All items', ...categories.filter(c => c !== 'Other' || s.items.some(i => (i.category ?? 'Other') === c)),
+  const filters = ['All items', ...categories.filter(c => c !== 'Other' || !shelves || s.items.some(i => (i.category ?? 'Other') === c)),
     ...(s.items.some(x => x.unfinished) ? ['Finish later'] : []), 'Requested', 'Check count', 'Out of stock']
   const shown = items.filter(x => filter === 'All items' || filter === (x.category ?? 'Other') ||
     (filter === 'Requested' && requestFor(s, x)) || (filter === 'Finish later' && x.unfinished) ||
-    (filter === 'Check count' && (x.check || x.stock === null)) || (filter === 'Out of stock' && x.stock === 0))
+    (filter === 'Check count' && !exact(x)) || (filter === 'Out of stock' && x.stock === 0))
   const status = <div className="status">
-    {preview ? <span>Preview · Sample data in this browser only</span> : <button className={!online || queue.length || !ready ? 'warning' : ''} onClick={() => queue.length ? open({ kind: 'pending' }) : sync()}
+    {preview ? <span>Preview · Sample data in this browser only</span> : <button className={!online || queue.length || cache === 'failed' ? 'warning' : ''} onClick={() => queue.length ? open({ kind: 'pending' }) : sync()}
       title={`Last sync ${date(snapshot.synced)} · ${queue.length ? 'View pending changes' : 'Refresh'}`}>
       <RefreshCw size={14} /><span>{online ? 'Synced' : 'Offline'} {new Date(snapshot.synced).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-        <span className="sync-detail">{queue.length} pending · {ready ? 'Saved offline' : 'Cache not ready'}</span></span>
+        <span className="sync-detail">{queue.length} pending · {cache === 'ready' ? 'Saved offline' : cache === 'failed' ? 'Cache not ready · retry' : 'Preparing offline access…'}</span></span>
     </button>}
     <button aria-label="Undo" disabled={!undo} onClick={() => undo && action({ type: 'undo', event: undo.event })}><Undo2 size={18} /><span className="wide">Undo</span></button>
   </div>
@@ -261,14 +274,21 @@ function App() {
           <ShoppingBasket className="wide" size={21} /><span>Shop<span className="wide">ping list</span></span><span className="badge">{shopCount}</span></button>}
       </div>
     </div></header>
-    <main className="wrap layout">
+    <main className={`wrap layout${shelves ? '' : ' browse'}`}>
       <section>
       {!overlay && notices}
       {small && !display && !!s.purchases.length && <button className="notice" onClick={() => show('#bring')}>Bought, not put away ({s.purchases.length})</button>}
+          {!display && <div role="group" aria-label="Inventory views" className="views">
+            {['Stockroom', 'Catalog', 'Review'].map(name => <button key={name} aria-pressed={view === name} onClick={() => {
+              setView(name); setFilter('All items'); window.scrollTo(0, 0)
+            }}>{name}{name === 'Review' && ` (${state.items.filter(undecided).length})`}</button>)}
+          </div>}
           <div className="bar tools">
-            <h1>On the shelves</h1>{searchBox}
+            <h1>{shelves ? 'On the shelves' : view}</h1>{searchBox}
+            <div className="row manage-tools">
             {!display && <button aria-label="Add item" onClick={() => open({ kind: 'item' })}>+ Add item</button>}
             {!display && !preview && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
+            </div>
           </div>
           <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
             {!display && !!archived.length && <button onClick={() => open({ kind: 'archived' })}>Archived ({archived.length})</button>}
@@ -276,7 +296,9 @@ function App() {
           {!state.items.length && !display && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
             <p>Add your first item or explore a fictional household with 30 sample items.</p>
             <button onClick={() => action({ type: 'demo', withRequests: true })}>Load sample items</button></section>}
-          {!shown.length && !!s.items.length && <p>No matching items.</p>}
+          {!shelves ? <Review key={view} s={state} items={shown} catalog={view === 'Catalog'} edit={i => open({ kind: 'item', i })}
+            send={send} revision={snapshot.revision} refresh={sync} blocked={!online || !!queue.length} /> : <>
+          {!shown.length && !!state.items.length && <p>No matching items. {!display && 'Try searching Catalog.'}</p>}
           <div className="grid" id="grid">{shown.map(i => {
             const r = requestFor(s, i)
             return <article className={'tile' + (r ? ' selected' : '')} key={i.id}>
@@ -286,7 +308,8 @@ function App() {
                 {r && <span className="picked"><Check size={16} /></span>}
                 <span className="itemName">{i.name}</span>
                 {i.spec && <span className="spec">{i.spec}</span>}
-                <span className={`stock ${!i.stock || i.check ? 'warn' : ''}`}>{stock(i)}{i.check && ' · verify'}{i.unfinished && ' · finish later'}</span>
+                {i.group && <span className="spec">{i.group}</span>}
+                <span className={`stock ${waiting(i) || i.precision === 'low' ? 'warn' : ''}`}>{stock(i)}{i.check && ' · verify'}{i.unfinished && ' · finish later'}</span>
                 <span className="cta">
                   <Plus size={16} />
                   <span className="tile-label" data-reserve={`Requested: ${pickup(i, i.usual)}`}>
@@ -296,9 +319,9 @@ function App() {
               </button>
               {!display && <button className="plain edit" aria-label={`Edit ${i.name}`} onClick={() => open({ kind: 'item', i })}><Pencil size={18} /></button>}
             </article>
-          })}</div>
+          })}</div></>}
       </section>
-        {!small && <aside className="panel" aria-label="Requests" tabIndex={0}>
+        {!small && shelves && <aside className="panel" aria-label="Requests" tabIndex={0}>
           {requests()}
         </aside>}
     </main>
@@ -351,22 +374,32 @@ function App() {
       <button className="primary">Save request</button>
       <button name="cancel" formNoValidate>Cancel request</button>
     </Dialog>}
-    {modal?.kind === 'take' && i && <Dialog title={`Take ${i.name}`} close={close}
-      submit={data => send({ type: 'take', item: i.id, amount: Number(data.get('amount')), counted: i.counted, request: r?.id ?? null, unitRevision: i.unitRevision })}>
-      <p>Enter what you took. This deducts it from stock{r ? ' and reduces the open request by the same amount' : ''}.</p>
-      <NumberField name="amount" label={i.unit} initial={Math.min(r?.amount ?? i.usual, i.stock!)} min={1} max={i.stock!} />
-      <button className="primary">Record retrieval</button>
-    </Dialog>}
+    {modal?.kind === 'take' && i && <Retrieval i={i} r={r} s={s} send={send} close={close} />}
     {i && (modal?.kind === 'missing' || modal?.kind === 'count') && <Dialog title={i.name} close={close} submit={async data => {
-      const amount = data.has('unsure') ? null : data.has('zero') ? 0 : formTotal(data, packaging(i).levels)
-      if (amount === null && !data.has('unsure')) throw new Error('Enter the count, including 0 for an empty shelf.')
-      await send({ type: 'count', item: i.id, previous: i.version, amount })
+      const result = data.has('unsure') ? { amount: null } : data.has('zero') ? { amount: 0 } : observation(data, packaging(i).levels)
+      await send({ type: 'count', item: i.id, previous: i.version, ...result })
     }}>
       <small>{stock(i)} · Last counted {date(i.verified)}</small>
-      {modal.kind === 'count' ? <><CountFields levels={packaging(i).levels} /><button className="primary">Save count</button></> :
+      {modal.kind === 'count' ? <><Observation levels={packaging(i).levels} /><button className="primary">Save count</button></> :
         <><p>Keep the request open. Only a confirmed zero changes stock.</p><button name="zero">I counted zero</button></>}
-      <button name="unsure">I’m not sure · check later</button>
+      <button name="unsure" formNoValidate>I’m not sure · check later</button>
     </Dialog>}
   </div>
+}
+function Retrieval({ i, r, s, send, close }: { i: Item; r?: Need; s: State; send: (a: Action) => Promise<void>; close: () => void }) {
+  const [choices] = useState(() => (r ? substitutes(s, i) : [i]).filter(available))
+  const [source, select] = useState(choices.find(x => x.id === i.id) ?? choices[0])
+  const amount = r?.amount ?? i.usual
+  return <Dialog title={`Take ${i.name}`} close={close} submit={data => send({
+    type: 'take', item: source.id, amount: Number(data.get('amount')), counted: source.counted, request: r?.id ?? null,
+    unitRevision: source.unitRevision, substituteFor: source.id === i.id ? undefined : { item: i.id, group: i.group!, unitRevision: i.unitRevision },
+  })}>
+    <p>Enter what you took. This deducts it from stock{r ? ' and reduces the open request by the same amount' : ''}.</p>
+    {(choices.length > 1 || source.id !== i.id) && <label>Product taken<select value={source.id}
+      onChange={e => select(choices.find(x => x.id === e.target.value)!)}>
+      {choices.map(x => <option key={x.id} value={x.id}>{x.name} · {stock(x)}</option>)}</select></label>}
+    <NumberField key={source.id} name="amount" label={source.unit} initial={exact(source) ? Math.min(amount, source.stock!) : amount} min={1} max={exact(source) ? source.stock! : undefined} />
+    <button className="primary">Record retrieval</button>
+  </Dialog>
 }
 createRoot(document.getElementById('root')!).render(<App />)

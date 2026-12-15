@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, X } from 'lucide-react'
-import { factor, type Action, type Item, type State } from './model'
+import { accuracy, factor, type Action, type Item, type State } from './model'
 
 export type Send = (action: Action, photo?: Blob, id?: string) => Promise<void>
 export type Props = { s: State; send: Send }
 export const date = (time: number | null) => time ? new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : 'never'
 export const matches = (i: Item, query: string) =>
-  [i.name, i.aliases, i.upc, i.costco, i.spec, ...i.options.map(o => o.store)].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  [i.name, i.aliases, i.upc, i.costco, i.spec, i.group, i.evidence?.shelf, ...i.options.map(o => o.store)].join(' ').toLowerCase().includes(query.trim().toLowerCase())
 export function quantity(name: string, n: number) {
   const plural = /[^aeiou]y$/i.test(name) ? name.slice(0, -1) + 'ies' : name + (/(s|x|z|ch|sh)$/i.test(name) ? 'es' : 's')
   return `${n} ${n === 1 ? name : plural}`
@@ -18,12 +18,17 @@ export function pickup(i: Item, n: number) {
   return n % step ? units(i, n) : quantity(levels[pick].name, n / step)
 }
 export function units(i: Item, amount: number) {
-  if (i.packaging) return quantity(i.unit, amount)
+  if (i.packaging || i.unit === 'item') return quantity(i.unit, amount)
   const singular = /^(rolls|cans|bottles|bags|pieces|jars|cells|bars|bulbs|cartons|pairs|packs)$/.test(i.unit)
     ? i.unit.slice(0, -1) : i.unit === 'boxes' ? 'box' : i.unit
   return `${amount} ${amount === 1 ? singular : i.unit}`
 }
-export const stock = (i: Item) => i.stock === null ? 'Count unknown' : `${units(i, i.stock)} in stock`
+export function stock(i: Item) {
+  const kind = accuracy(i)
+  if (i.stock === null) return kind === 'unknown' ? 'Count unknown' : kind[0].toUpperCase() + kind.slice(1)
+  const prefix = kind === 'at least' ? 'At least ' : kind === 'approx' ? 'About ' : ''
+  return `${prefix}${units(i, i.stock)} in stock`
+}
 export const value = (data: FormData, name: string) => String(data.get(name) ?? '').trim()
 export function NumberField({ label, name, initial, min = 0, max = 1_000_000, optional = false }:
   { label: string; name: string; initial?: number; min?: number; max?: number; optional?: boolean }) {
@@ -59,6 +64,7 @@ const colors: Record<string, [string, string]> = {
   'Dish soap': ['#d1e9df', '#167b70'], Pasta: ['#f8debd', '#c85e22'],
 }
 const illustrations = new Map(Object.entries({
+  'Dried pears': '🍐', 'Herbal tea': '🍵', 'Frozen peas': '🫛',
   Honey: '🍯', Batteries: '🔋', Rice: '🍚', 'Green tea': '🍵', Sponges: '🧽', Peanuts: '🥜',
   'Bar soap': '🧼', 'Toilet paper': '🧻', Chocolate: '🍫', 'Canned tomatoes': '🥫',
   Toothbrushes: '🪥', Crackers: '🥨', 'Sparkling water': '🥤', Popcorn: '🍿',

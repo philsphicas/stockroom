@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { useEffect, useState } from 'react'
 import { apply, command, empty, type Action, type Command, type Device, type State } from './model'
+import { mergeCatalog } from './catalog'
 
 export const preview = import.meta.env.MODE === 'preview'
 
@@ -10,6 +11,7 @@ export class ApiError extends Error {
 export async function api<T>(path: string, data?: unknown): Promise<T> {
   const response = await fetch('/api/' + path, {
     method: data === undefined ? 'GET' : 'POST',
+    headers: { 'X-Stockroom-Snapshot': '2' },
     body: data instanceof Blob ? data : JSON.stringify(data),
     signal: AbortSignal.timeout(12000),
   })
@@ -98,7 +100,7 @@ async function warm(state: State, online: boolean) {
     if (cached?.headers.get('X-Stockroom-Photo') === 'jpeg') continue
     if (cached && online) await photos.delete(url)
     if (!online) return false
-    const response = await fetch(url)
+    const response = await fetch(url, { signal: AbortSignal.timeout(12000) })
     if (!response.ok || response.headers.get('X-Stockroom-Photo') !== 'jpeg') return false
     await photos.put(url, response)
   }
@@ -117,20 +119,29 @@ export function useSync() {
   const [email, setEmail] = useState(false)
   const [error, setError] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
-  const [ready, setReady] = useState(false)
-  const [busy] = useState(() => ({ active: false, again: false, generation: 0 }))
+  const [cache, setCache] = useState<'warming' | 'failed' | 'ready'>('warming')
+  const [busy] = useState(() => ({ active: false, again: false, generation: 0, warming: '', verified: '' }))
   function invalidate() {
     busy.generation++
-    setReady(false)
+    busy.warming = ''
+    busy.verified = ''
+    setCache('failed')
   }
   const [begin] = useState(() => storage(invalidate))
   function storageRecovered() {
     setError(previous => previous === storageWarning ? '' : previous)
   }
   function checkCache(state: State, online: boolean) {
+    const key = JSON.stringify([online, ...state.items.flatMap(i => i.photo ? [i.photo] : [])])
+    if (busy.warming === key) return
+    if (busy.verified !== key) setCache(current => current === 'failed' ? current : 'warming')
+    busy.warming = key
     const generation = ++busy.generation
     void warm(state, online).catch(() => false).then(ok => {
-      if (busy.generation === generation) setReady(ok)
+      if (busy.generation !== generation) return
+      busy.warming = ''
+      busy.verified = ok ? key : ''
+      setCache(ok ? 'ready' : 'failed')
     })
   }
   async function renderLocal() {
@@ -142,10 +153,7 @@ export function useSync() {
     }
     const tx = await begin(['snapshot'], 'readonly')
     const cached = await tx.store.get('current')
-    if (!cached) {
-      invalidate()
-      return
-    }
+    if (!cached) return
     const rows = await entries(begin)
     let state = cached.state
     const local = rows.filter(r => r.device === cached.device.id)
@@ -167,10 +175,20 @@ export function useSync() {
     try {
       if (preview) {
         const tx = await begin(['snapshot'], 'readwrite')
-        if (!await tx.store.get('current')) {
+        const prior = await tx.store.get('current')
+        if (!prior) {
           const device: Device = { id: crypto.randomUUID(), name: 'Preview', role: 'member' }
           const state = apply(empty(), { id: crypto.randomUUID(), action: { type: 'demo', withRequests: true } }, device, Date.now())
           await tx.store.add({ device, state, revision: 0, synced: Date.now() }, 'current')
+        }
+        const sample = prior ?? await tx.store.get('current')
+        if (sample && !sample.state.items.some(i => i.evidence)) {
+          mergeCatalog(sample.state, [
+            { costco: '', sourceId: 'sample:fruit', name: 'Dried pears', category: 'Pantry', shelf: 'Visible on the upper shelf', receipts: 4 },
+            { costco: '', sourceId: 'sample:tea', name: 'Herbal tea', category: 'Drinks', lastPurchase: new Date().toISOString().slice(0, 10), receipts: 2 },
+            { costco: '', sourceId: 'sample:cold', name: 'Frozen peas', category: 'Freezer', shelf: 'Freezer drawer' },
+          ], crypto.randomUUID(), Date.now())
+          await tx.store.put(sample, 'current')
         }
         await tx.done
         await renderLocal()
@@ -215,6 +233,7 @@ export function useSync() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         invalidate()
+        setCache('warming')
         setEmail(e.email)
         setJoin(e.bootstrap)
         setSnapshot(undefined)
@@ -300,5 +319,5 @@ export function useSync() {
     await renderLocal()
     void sync()
   }
-  return { snapshot, send, queue, recent, online, ready, join, email, sync, error, setError, discard }
+  return { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard }
 }

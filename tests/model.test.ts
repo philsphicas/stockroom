@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, command, empty, plan, type Action, type Device, type State } from '../src/model'
+import { accuracy, apply, command, empty, plan, type Action, type Device, type State } from '../src/model'
+import { priority, tracked, undecided } from '../src/catalog'
 
 const member: Device = { name: 'Member', id: crypto.randomUUID(), role: 'member' }
 const display: Device = { name: 'Display', id: crypto.randomUUID(), role: 'display' }
@@ -15,6 +16,91 @@ function setup() {
   const take = { type: 'take', item: i.id, counted: i.counted, request: s.requests[0].id, amount: 2 } as const
   return { base, s, i, request, take }
 }
+test('catalog import protects existing work, matches stable IDs, and never creates stock or erases decisions', () => {
+  const { s } = setup()
+  const items = s.items.slice(0, 7).map((i, j) => ({ ...i, costco: `00${j}`, unit: 'item',
+    stock: j === 1 ? 0 : null, counted: null, verified: null, threshold: null, target: j === 2 ? 8 : null }))
+  const start = run({ ...s, items }, { type: 'buy', lines: [{ item: items[3].id, extra: null, size: 1, packs: 2, store: 'Market' }] })
+  const rows = items.map((i, j) => ({ costco: i.costco, name: `Product ${j}`, placeholderVersion: j === 4 ? undefined : i.version, catalogOnly: j === 6 }))
+  const batch: Action = { type: 'import', revision: 1, rows: [...rows,
+    { costco: '', sourceId: 'test:jar', name: 'Jar', shelf: 'Top shelf' }, { costco: '009', name: 'Jar', receipts: 3 }] }
+  assert.throws(() => run(start, batch, display), /display/)
+  assert.throws(() => run(start, { ...batch, rows: [...rows, rows[0]] }), /Ambiguous/)
+  const imported = run(start, batch)
+  assert.deepEqual(imported.items.filter(tracked).map(x => x.name), items.slice(0, 5).map(x => x.name))
+  assert.equal(imported.items[6].tracking, 'catalog')
+  assert.equal(imported.items.filter(undecided).length, 3)
+  assert.ok(imported.items.slice(5).every(i => i.stock === null))
+  const i = imported.items[7]
+  const review = { type: 'review', item: i.id, previous: i.version, decision: 'have' } as const
+  assert.throws(() => run(imported, review, display), /display/)
+  const decided = run(imported, review)
+  assert.equal(accuracy(decided.items[7]), 'in stock')
+  assert.equal(decided.items[7].stock, null)
+  assert.throws(() => run(decided, { ...review, decision: 'out' }), /changed/)
+  assert.deepEqual(run(decided, batch), decided)
+  assert.throws(() => run(decided, { ...review, item: items[0].id, previous: decided.items[0].version, decision: 'catalog' }), /Resolve/)
+  const date = new Date(2026, 7, 31)
+  assert.ok(priority(i, date))
+  assert.ok(!priority({ ...i, category: 'Freezer' }, date))
+  assert.ok(priority({ ...i, evidence: { lastPurchase: '2026-02-28' } }, date))
+  assert.ok(!priority({ ...i, evidence: { lastPurchase: '2026-02-27' } }, date))
+})
+test('reimport corrects source fields but not manual edits, and stale saves cannot clear a new photo', () => {
+  const row = { costco: '0042', name: 'Fruit', category: 'Pantry', shelf: 'Seen' } as const
+  const batch = { type: 'import', revision: 0, rows: [row] } satisfies Action
+  const s = run(empty(), batch)
+  const [i] = s.items
+  const renamed = run(s, { type: 'save', previous: i.version, initial: null, item: { ...i, name: 'Mixed fruit' } })
+  const [old] = renamed.items
+  const next: Action = { ...batch, rows: [{ ...row, name: 'Other name', category: 'Freezer', photo: crypto.randomUUID() }] }
+  const updated = run(renamed, next)
+  assert.equal(updated.items[0].category, 'Freezer')
+  assert.equal(updated.items[0].name, 'Mixed fruit')
+  assert.throws(() => run(updated, { type: 'save', previous: old.version, initial: null, item: old }), /changed/)
+  assert.deepEqual(run(updated, next), updated)
+  const huge = Array.from({ length: 900 }, (_, j) => ({ costco: String(j), name: 'X', shelf: '雪'.repeat(400), spec: '雪'.repeat(400) }))
+  assert.throws(() => run(empty(), { ...batch, rows: huge }), /storage capacity/)
+})
+test('imprecise observations never become exact predictions after pickup, checkout or shelving', () => {
+  const { s, i, take } = setup()
+  for (const precision of ['at least', 'approx', 'plenty', 'low', 'in stock'] as const) {
+    const numeric = precision === 'at least' || precision === 'approx'
+    const observed = run(s, { type: 'count', precision, amount: numeric ? 3 : null, item: i.id, previous: i.version })
+    assert.equal(plan(observed, observed.items[0]).packs, 0)
+    const picked = run(observed, { ...take, counted: observed.items[0].counted })
+    assert.equal(picked.requests.length, 0)
+    assert.equal(accuracy(picked.items[0]), numeric ? precision : 'unknown')
+    assert.equal(picked.items[0].stock, numeric ? 1 : null)
+    const bought = run(picked, { type: 'buy', lines: [{ item: i.id, size: 4, packs: 1, extra: null, store: 'Market' }] })
+    const shelved = run(bought, { type: 'allocate', rows: [{ purchase: bought.purchases[0].id,
+      counted: picked.items[0].counted, direct: 0, other: 0, request: null }] })
+    assert.equal(accuracy(shelved.items[0]), numeric ? precision : 'at least')
+    assert.equal(shelved.items[0].stock, numeric ? 5 : 4)
+    assert.equal(plan(shelved, shelved.items[0]).reserve, null)
+    const exhausted = run(shelved, { ...take, counted: shelved.items[0].counted, amount: 5 })
+    assert.equal(accuracy(exhausted.items[0]), 'unknown')
+  }
+  assert.throws(() => run(s, { type: 'count', precision: 'low', amount: 3, item: i.id, previous: i.version }), /nonnumeric/)
+})
+test('only explicit compatible substitutes share reserve and a pickup deducts the actual variant', () => {
+  const { s, i, take } = setup()
+  const x = s.items.find(x => x.name === 'Toilet paper')!
+  const group = 'Paper'
+  const save = (item: typeof i) => ({ type: 'save', initial: null, previous: item.version, item: { ...item, group } } as const)
+  const first = run(s, save(i))
+  assert.throws(() => run(first, save(s.items[1])), /same smallest unit/)
+  const both = run(first, save(x))
+  assert.equal(plan(both, both.items[0]).packs, 0)
+  assert.equal(plan(both, both.items[0]).group, 'Check group rules')
+  const grouped = run(first, save({ ...x, target: null, threshold: null }))
+  assert.equal(plan(grouped, grouped.items[0]).reserve, 20)
+  const picked = run(grouped, { ...take, item: x.id, counted: x.counted, substituteFor: { item: i.id, group } })
+  assert.equal(picked.requests.length, 0)
+  assert.equal(picked.items[0].stock, 4)
+  assert.equal(picked.items.find(y => y.id === x.id)?.stock, 16)
+  assert.equal(plan(picked, picked.items[0]).reserve, 20)
+})
 test('archive preserves counts, protects open work and rejects stale offline actions', () => {
   const { base, s, i, request, take } = setup()
   const archive = { type: 'archive', item: i.id, previous: i.version, archived: true } as const
