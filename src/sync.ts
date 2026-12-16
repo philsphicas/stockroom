@@ -90,8 +90,6 @@ type Begin = ReturnType<typeof storage>
 export function refreshAccess(setup: boolean) {
   const url = new URL('/cdn-cgi/access/logout', location.origin)
   url.searchParams.set('returnTo', location.origin + (setup ? '/?passkey=ready' : '/?access=logout'))
-  // Hold other tabs during navigation; restart the full delay on return.
-  localStorage.setItem('access-ready', String(Date.now() + 30_000))
   location.replace(url)
 }
 function returnToSignIn(cloudflare = false) {

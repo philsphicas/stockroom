@@ -6,7 +6,7 @@ import { tracked, undecided } from './catalog'
 import { Review } from './review'
 import { preview, privatePreview, refreshAccess, useSync } from './sync'
 import { Access, ItemForm } from './manage'
-import { Approve, joinHousehold, readApproval, SignIn, useAccessDelay } from './signin'
+import { Approve, joinHousehold, readApproval, SignIn } from './signin'
 import { Inventory, Observation, observation, packaging } from './counting'
 import { PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
@@ -91,15 +91,12 @@ function receipt(s: State, cmd: Command) {
 function PasskeySetup({ stage, close, blocked }: {
   stage: 'start' | 'ready' | 'returned'; close: () => void; blocked: string
 }) {
-  const delay = useAccessDelay()
   return <Dialog title="Set up a passkey" close={close}>
     {stage === 'start' && <p>To show the sign-in choices, we’ll log you out of all Cloudflare Access apps. This browser stays signed in to Stockroom.</p>}
-    {stage === 'returned' && <p>Stockroom can’t tell whether you saved a passkey. If Cloudflare skipped setup, try again.</p>}
+    {stage === 'returned' && <p>Stockroom can’t tell whether you saved a passkey. If Cloudflare skipped setup, choose <strong>Refresh Cloudflare sign-in</strong> and try again.</p>}
     <p className="passkey-help">Before entering your email, choose <strong>Sign in with a passkey</strong>, then <strong>Don’t have a passkey? Set one up</strong>. Follow Cloudflare’s prompts and return to Stockroom.</p>
     {blocked ? <p role="alert">{blocked}</p> : stage === 'ready' ?
-      <button type="button" className="primary" disabled={delay > 0} onClick={() => location.assign('/api/email?setup=1')}>
-        {delay > 0 ? `Open Cloudflare in ${delay}s` : 'Open Cloudflare'}
-      </button> :
+      <button type="button" className="primary" onClick={() => location.assign('/api/email?setup=1')}>Open Cloudflare</button> :
       <button type="button" className="primary" onClick={() => refreshAccess(true)}>Refresh Cloudflare sign-in</button>}
     <button type="button" onClick={close}>{stage === 'returned' ? 'Done' : 'Cancel'}</button>
   </Dialog>
@@ -129,8 +126,6 @@ function App() {
   useEffect(() => {
     if (preview) return
     const params = new URLSearchParams(location.search)
-    if (params.get('access') === 'logout' || params.get('passkey') === 'ready')
-      localStorage.setItem('access-ready', String(Date.now() + 30_000))
     if (params.get('access') === 'logout' || params.has('passkey')) history.replaceState(null, '', '/')
   }, [])
   const [filter, setFilter] = useState('All items')
