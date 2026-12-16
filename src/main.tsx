@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings, ShoppingBasket, Undo2, Warehouse, X } from 'lucide-react'
+import { Check, Minus, Pencil, Plus, RefreshCw, Search, Settings, ShoppingBasket, Undo2, Warehouse, X } from 'lucide-react'
 import { available, categories, exact, plan, requestFor, substitutes, type Action, type Command, type Item, type Need, type State } from './model'
-import { tracked, undecided } from './catalog'
-import { Review } from './review'
+import { tracked } from './catalog'
+import { Catalog } from './catalog-grid'
 import { preview, privatePreview, refreshAccess, useSync } from './sync'
 import { Access, ItemForm } from './manage'
 import { Approve, joinHousehold, readApproval, SignIn } from './signin'
-import { Inventory, Observation, observation, packaging } from './counting'
-import { PutAway, Shopping } from './shopping'
+import { Observation, observation, packaging } from './counting'
+import { guardUntracking, PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
 import './style.css'
 
@@ -75,7 +75,6 @@ function describe(s: State, a: Action, originalUnit?: string) {
 }
 function receipt(s: State, cmd: Command) {
   const a = cmd.action
-  if (a.type === 'review') return `Saved ${s.items.find(i => i.id === a.item)?.name ?? 'product'} in ${a.decision === 'catalog' ? 'Catalog only' : ['review', 'later'].includes(a.decision) ? 'Review' : 'Stockroom'}.`
   if (a.type === 'archive') return a.archived ? 'Item archived. Restore it from Archived.' : 'Item restored to shelves.'
   if (a.type === 'clear') return 'Requests cleared. Stock unchanged.'
   if (a.type === 'edit' && !a.amount) return 'Request canceled. Stock unchanged.'
@@ -179,10 +178,14 @@ function App() {
   const display = device.role === 'display'
   const shelves = display || view === 'Stockroom'
   const shopping = !display && sheet === '#shopping'
-  const counting = !display && sheet === '#count'
   const showRequests = small && sheet === '#bring'
-  const overlay = shopping || counting || showRequests
-  const action = (a: Action) => send(a).catch(report)
+  const overlay = shopping || showRequests
+  const action = (a: Action) => {
+    if (a.type !== 'undo') return send(a).catch(report)
+    const changes = state.undo.find(u => u.event === a.event)?.changes ?? []
+    const removed = changes.filter(c => c.list === 'items' && (!c.before || ('stock' in c.before && !tracked(c.before))))
+    return guardUntracking(removed.map(c => c.id), () => send(a)).catch(report)
+  }
   const undo = [...s.undo].reverse().find(u => u.device === device.id)
   const message = recent && undo?.event === recent.id && receipt(s, recent)
   const feedback = message && <div className="feedback" role="status">
@@ -271,7 +274,7 @@ function App() {
     <button aria-label="Undo" disabled={!undo} onClick={() => undo && action({ type: 'undo', event: undo.event })}><Undo2 size={18} /><span className="wide">Undo</span></button>
   </div>
   const notices = <>
-      {!online && !counting && <p className="notice">Offline. You can’t see new purchases or changes from others until you reconnect.</p>}
+      {!online && <p className="notice">Offline. You can’t see new purchases or changes from others until you reconnect.</p>}
       {alert}
       {queue.filter(q => q.error).map(q => <div className="row notice" key={q.key}>
         <span>{describe(state, q.cmd.action, q.unit)} · {date(q.time)} · {q.error}</span>
@@ -282,15 +285,23 @@ function App() {
           <button onClick={() => discard(q.key).catch(report)}>Dismiss unsent change</button></details>
       </div>)}
   </>
-  const searchBox = <label className="search"><Search size={18} /><input type="search" ref={bar} aria-label="Search" placeholder="Search items" value={query} onChange={e => {
-    search(e.target.value); window.scrollTo(0, 0)
-  }} /></label>
+  const searchBox = <div className="search" role="search">
+    <Search size={18} aria-hidden="true" />
+    <input type="search" ref={bar} aria-label="Search" placeholder={shelves ? 'Search items' : 'Search catalog'}
+      autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} enterKeyHint="search"
+      value={query} onChange={e => search(e.target.value)} onKeyDown={e => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') { e.preventDefault(); search('') }
+      }} />
+    {query && <button className="plain" aria-label="Clear search" onMouseDown={e => e.preventDefault()}
+      onClick={() => { search(''); bar.current?.focus({ preventScroll: true }) }}><X size={18} /></button>}
+  </div>
   const shopCount = s.items.filter(i => plan(s,i).packs > 0).length + s.extras.length
   return <div className={display ? 'display' : ''}>
     <header><div className="wrap bar">
       <div className="brand"><svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="round"><path d="M6 22V9h12v13m-6-13V5h8v4m4 12V8h9l3 13m-6-13V4m6 17 3-9h5l-2 10M3 21h42v7l-3 1-2 13H8L6 29l-3-1z" fill="#fff8db"/><path d="M3 28h42M15 33v4m9-4v4m9-4v4"/></svg>Stockroom</div>
       <div className="row">
-        {!display && <button className="count-button" aria-label="Initial inventory" onClick={() => show('#count')}><ClipboardList size={19} /><span className="wide">Initial inventory</span><span className="short">Count</span></button>}
         {small && <button aria-haspopup="dialog" onClick={() => show('#bring')}>Requests {s.requests.length}</button>}
         {!display && <button className="solid" aria-label="Shopping" aria-haspopup="dialog" onClick={() => show('#shopping')}>
           <ShoppingBasket className="wide" size={21} /><span>Shop<span className="wide">ping list</span></span><span className="badge">{shopCount}</span></button>}
@@ -301,9 +312,9 @@ function App() {
       {!overlay && notices}
       {small && !display && !!s.purchases.length && <button className="notice" onClick={() => show('#bring')}>Bought, not put away ({s.purchases.length})</button>}
           {!display && <div role="group" aria-label="Inventory views" className="views">
-            {['Stockroom', 'Catalog', 'Review'].map(name => <button key={name} aria-pressed={view === name} onClick={() => {
+            {['Stockroom', 'Catalog'].map(name => <button key={name} aria-pressed={view === name} onClick={() => {
               setView(name); setFilter('All items'); window.scrollTo(0, 0)
-            }}>{name}{name === 'Review' && ` (${state.items.filter(undecided).length})`}</button>)}
+            }}>{name}</button>)}
           </div>}
           <div className="bar tools">
             <h1>{shelves ? 'On the shelves' : view}</h1>{searchBox}
@@ -319,7 +330,7 @@ function App() {
           {!state.items.length && !display && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
             <p>Add your first item or explore a fictional household with 30 sample items.</p>
             <button onClick={() => action({ type: 'demo', withRequests: true })}>Load sample items</button></section>}
-          {!shelves ? <Review key={`${view}:${device.id}`} device={device.id} s={state} items={shown} catalog={view === 'Catalog'} edit={i => open({ kind: 'item', i })}
+          {!shelves ? <Catalog key={device.id} device={device.id} s={state} items={shown} edit={i => open({ kind: 'item', i })}
             send={send} revision={snapshot.revision} refresh={sync} blocked={!online || !!queue.length} /> : <>
           {!shown.length && !!state.items.length && <p>No matching items. {!display && 'Try searching Catalog.'}</p>}
           <div className="grid" id="grid">{shown.map(i => {
@@ -355,13 +366,9 @@ function App() {
     </main>
     {!overlay && <div className="sync-bar">{status}</div>}
     {!overlay && feedback}
-    {overlay && <Sheet title={shopping ? 'Shopping' : counting ? 'Initial inventory' : `Requests (${s.requests.length})`} close={() => show('')}>
-      {counting && !online ? <details className="offline-count">
-        <summary>Offline · {queue.length ? `${queue.length} ${queue.every(q => q.cmd.action.type === 'count') ? 'count' : 'change'}${queue.length === 1 ? '' : 's'} saved on this device` : 'Working on this device'} · Syncs when online</summary>
-        <p>Last sync {date(snapshot.synced)}. Other people’s changes won’t appear until you reconnect.</p>
-        {status}
-      </details> : status}{notices}
-      {counting ? <Inventory s={s} send={send} close={() => show('')} /> : shopping ? <>
+    {overlay && <Sheet title={shopping ? 'Shopping' : `Requests (${s.requests.length})`} close={() => show('')}>
+      {status}{notices}
+      {shopping ? <>
         {putAway}
         <label className="search"><Search size={18} /><input type="search" aria-label="Search shopping" placeholder="Search shopping" value={shopQuery} onChange={e => searchShop(e.target.value)} /></label>
         <Shopping s={s} send={send} query={shopQuery} cartSnapshot={cartSnapshot} />

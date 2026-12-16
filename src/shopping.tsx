@@ -42,6 +42,13 @@ export function inLocalCart(item: string) {
   const saved = storedCart()
   return (Array.isArray(saved) ? saved : saved.lines).some(line => line.item === item)
 }
+export async function guardUntracking(ids: string[], commit: () => Promise<void>) {
+  if (!ids.length) return commit()
+  await navigator.locks.request('stockroom-cart', async () => {
+    if (ids.some(inLocalCart)) throw new Error('Remove the affected product from your cart first.')
+    await commit()
+  })
+}
 function readCart(): Cart {
   const saved = storedCart()
   if (!Array.isArray(saved)) return saved

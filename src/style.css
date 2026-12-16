@@ -28,6 +28,10 @@ p,small{color:var(--muted)}
 small{font-size:14px}
 .search{width:min(42%,310px);padding:0 12px;gap:8px;color:var(--muted)}
 .search input{background:transparent;min-width:0;width:100%;border:none;outline:none;padding:0}
+.tools .search{padding-right:0}
+.tools .search input{font-size:16px;appearance:none;scroll-margin-top:115px}
+.tools .search input::-webkit-search-cancel-button{display:none}
+.tools .search>svg,.tools .search button{flex:none}
 .filters{display:flex;gap:6px;overflow:auto;padding:5px 3px;margin:12px -3px 16px;scrollbar-width:thin}
 .filters button{border-radius:40px;background:transparent;white-space:nowrap;font-size:15px;min-height:42px}
 .filters [aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
@@ -109,7 +113,7 @@ header .wrap{height:65px;gap:4px}.brand{font-size:24px;gap:4px;letter-spacing:-1
 header button{font-size:14px;padding:6px 8px;gap:4px}header .row{gap:5px}header .icon,.wide,#cart{display:none}
 .badge{min-width:21px;padding:1px 5px;font-size:13px}
 h1{font-size:30px}h2{font-size:26px}
-.tools{flex-wrap:wrap}.search{width:100%}
+.tools .search{width:100%;order:3}
 .filters{margin:7px -3px 10px}.filters button{padding:7px 13px}
 #grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .request{padding:10px}.itemName{font-size:17px}.stock{font-size:14px;margin-bottom:10px}.cta{font-size:15px}
@@ -119,25 +123,31 @@ footer{flex-wrap:wrap}.pad{padding:16px}
 @media(max-width:380px){.brand svg,.cta svg{display:none}.brand{font-size:21px}.entry{margin:0 11px}.entry .solid{font-size:14px}.request{padding:7px}.step button{min-width:36px}}
 @media(max-width:350px){header button{padding:5px;font-size:13px}.brand{font-size:19px}.step button{min-width:33px}}
 .tools{flex-wrap:wrap;gap:10px}.tools .search{margin-left:auto}
-@media(max-width:620px){.tools .search{order:3}}
 .manage-tools{gap:2px;flex:none;margin-left:auto}
 .manage-tools:empty{display:none}
 .views{display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line)}
 .views button{background:none;border:0;border-radius:0;padding:8px 12px;border-bottom:3px solid transparent}
 .views [aria-pressed=true]{color:var(--green);border-color:var(--green)}
 main.browse{display:block}
-.review-head{margin-bottom:16px;flex-wrap:wrap}
-.review-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:16px}
-.review-card{display:flex;flex-direction:column;gap:6px;padding:14px;overflow-wrap:anywhere}
-.review-card .product{height:160px;padding:8px}
-.review-card .evidence{background:var(--mint);padding:6px 9px;border-radius:8px;color:var(--green)}
-.decisions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:auto;padding-top:8px}
-.decisions button{font-size:15px;padding:6px}
+.catalog-head{margin-bottom:12px;flex-wrap:wrap}
+.catalog-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.catalog-card{display:flex;flex-direction:column;gap:6px;padding:14px;overflow-wrap:anywhere}
+.catalog-card .edit{background:white;border-radius:50%}
+.catalog-action{margin-top:auto;padding-top:6px;display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.catalog-action span{display:flex;align-items:center;gap:4px;font-size:14px;color:var(--muted)}
+.catalog-action span:has(svg){color:var(--green);font-weight:600}
+.catalog-action button{padding-inline:10px;min-width:88px}
+@media(max-width:620px){
+  .catalog-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .catalog-card{padding:10px}
+  .catalog-card h3{font-size:16px}
+  .catalog-action{flex-direction:column;align-items:stretch;gap:8px}
+  .catalog-action span{justify-content:center;min-height:20px}
+}
 @media(max-width:480px){
   .views button{font-size:14px;padding-inline:5px;flex:auto}
   .tools .manage-tools button{padding-inline:6px}
   .tools .manage-tools{margin-left:auto}
-  .tools .search{flex-basis:100%}
 }
 form .row>*{min-width:0}
 .package{margin:16px 0;border-bottom:1px solid var(--line);padding-bottom:8px}
@@ -187,9 +197,6 @@ aside section>h3,.request-list section>h3 { margin:16px 18px 0 }
 .entry .text { font-size:14px }
 .line { margin:10px 0 }
 .line small { display:block }
-.short { display:none }
-.offline-count { margin:0 0 8px; border-radius:10px; background:#fff0cc; color:#724913; font-size:14px; padding:0 10px }
-.offline-count summary { min-height:44px }
 .grow { flex:1; min-width:80px; overflow-wrap:anywhere }
 .sheet .search { width:100%; margin:10px 0 }
 .sheet .toolbar { position:sticky; top:73px; background:white; padding:8px 0; z-index:1; border-bottom:1px solid var(--line) }
@@ -226,29 +233,14 @@ form input[type=file] { padding:8px; height:auto }
 .columns>* { min-width:0 }
 .level button,.level input,.level select { height:44px }
 .level button { width:44px }
-.inventory { text-align:center }
-.inventory progress { width:100%; accent-color:var(--green); margin:8px 0 }
-.inventory img { height:clamp(105px,20dvh,205px) }
-.inventory .bar { margin-top:12px }
 .counts label { display:grid; grid-template-columns:1fr 33%; align-items:center; gap:12px; text-align:left; font-size:16px }
 .counts input { margin:0; text-align:center; font-size:20px }
 .counts output { display:block; font-weight:600; color:var(--green); margin:8px 0 }
 .picture:not(img) { display:grid; place-items:center; width:100%; height:148px; font-size:64px; border-radius:12px }
+.catalog-card .picture { height:clamp(120px,25vw,156px); padding:8px }
 .entry .picture:not(img),.buy .picture:not(img) { width:56px; height:56px; font-size:32px }
 .display .request { min-height:320px }
 @media(max-width:620px) {
-  header .count-button { padding:6px; min-width:44px }
-  .count-button svg { display:none }
-  .short { display:inline }
-  dialog:has(.inventory) { width:100%; max-height:100dvh; border-radius:12px }
-  dialog:has(.inventory) .dialogHead { padding-block:6px }
-  dialog:has(.inventory) .pad { padding-block:8px }
-  .inventory img { height:clamp(90px,16dvh,135px) }
-  .inventory .counts label { margin:8px 0 }
-  .inventory .counts small { font-size:13px }
-  .inventory progress { margin-block:4px }
-  .inventory .solid { margin-top:6px }
-  .inventory .bar { margin-top:8px; padding-bottom:env(safe-area-inset-bottom) }
   .status .sync-detail { display:block; font-size:12px }
   .sync-detail::before { content:'' }
   .sheet .toolbar { top:73px }
@@ -265,8 +257,6 @@ form input[type=file] { padding:8px; height:auto }
 }
 @media(max-width:355px) {
   header .badge { display:none }
-  .short { display:none }
-  .count-button svg { display:block }
   .brand { font-size:17px }
   .tools h1 { font-size:23px }
 }

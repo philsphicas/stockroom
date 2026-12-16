@@ -127,6 +127,7 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
     } }, jpeg)
   }}>
     {i && <div className="buy"><div className="row"><Picture i={i} /><div><h3>{i.name}</h3><p>{i.spec}</p></div>{tracked(i) && <button type="button" onClick={count}>Count</button>}</div></div>}
+    {i?.evidence?.shelf && <p>Shelf note: {i.evidence.shelf}</p>}
     {!i && <div className="row"><label>Costco URL or item number<input value={lookup} onChange={e => setLookup(e.target.value)} /></label>
       <button type="button" onClick={identify}>Use link or number</button></div>}
     {!preview && <label><Camera size={17} /> Product photo<input name="photo" type="file" accept="image/*" onChange={e => setPicture(e.target.files?.[0])} /></label>}

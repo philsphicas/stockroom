@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { accuracy, apply, command, empty, plan, type Action, type Device, type State } from '../src/model'
-import { priority, tracked, undecided } from '../src/catalog'
+import { tracked } from '../src/catalog'
 
 const member: Device = { name: 'Member', id: crypto.randomUUID(), role: 'member' }
 const display: Device = { name: 'Display', id: crypto.randomUUID(), role: 'display' }
@@ -29,22 +29,21 @@ test('catalog import protects existing work, matches stable IDs, and never creat
   const imported = run(start, batch)
   assert.deepEqual(imported.items.filter(tracked).map(x => x.name), items.slice(0, 5).map(x => x.name))
   assert.equal(imported.items[6].tracking, 'catalog')
-  assert.equal(imported.items.filter(undecided).length, 3)
+  assert.ok(imported.items.slice(5).every(i => i.tracking === 'catalog'))
+  const withShelf = run(start, { ...batch, rows: [{ ...rows[5], shelf: 'Top shelf' }] })
+  assert.ok(tracked(withShelf.items[5]))
   assert.ok(imported.items.slice(5).every(i => i.stock === null))
   const i = imported.items[7]
-  const review = { type: 'review', item: i.id, previous: i.version, decision: 'have' } as const
+  const review = { type: 'review', item: i.id, previous: i.version, decision: 'tracked' } as const
   assert.throws(() => run(imported, review, display), /display/)
   const decided = run(imported, review)
-  assert.equal(accuracy(decided.items[7]), 'in stock')
+  assert.ok(tracked(decided.items[7]))
+  assert.equal(accuracy(decided.items[7]), 'unknown')
   assert.equal(decided.items[7].stock, null)
   assert.throws(() => run(decided, { ...review, decision: 'out' }), /changed/)
   assert.deepEqual(run(decided, batch), decided)
   assert.throws(() => run(decided, { ...review, item: items[0].id, previous: decided.items[0].version, decision: 'catalog' }), /Resolve/)
-  const date = new Date(2026, 7, 31)
-  assert.ok(priority(i, date))
-  assert.ok(!priority({ ...i, category: 'Freezer' }, date))
-  assert.ok(priority({ ...i, evidence: { lastPurchase: '2026-02-28' } }, date))
-  assert.ok(!priority({ ...i, evidence: { lastPurchase: '2026-02-27' } }, date))
+  assert.throws(() => run(decided, { ...review, item: items[3].id, previous: decided.items[3].version, decision: 'catalog' }), /Resolve/)
 })
 test('reimport corrects source fields but not manual edits, and stale saves cannot clear a new photo', () => {
   const row = { costco: '0042', name: 'Fruit', shelf: 'Seen' } as const

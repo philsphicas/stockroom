@@ -50,11 +50,11 @@ To start over without recording a pickup, choose **Cancel** beside one request o
 
 Projected reserve is physical units minus requests plus unallocated purchases. At or below the reorder point, suggestions round up to whole packs to reach the target. Alternate stores share the same stock. Partial top-ups above the reorder point are optional for the current shopping session. The cart is local to the browser; confirmed purchases are shared. Unknown or uncertain counts require verification rather than an automatic order.
 
-## Stockroom, Catalog and Review
+## Stockroom and Catalog
 
-**Stockroom** shows tracked products, including empty shelves. **Catalog** searches all products, including archived ones. **Review** starts with undecided products that have shelf evidence or a purchase in the past six months, excluding the refrigerator and freezer. Shelf evidence comes first. **Show all undecided** includes older, cold and deferred products. A receipt or photograph is never a stock count.
+**Stockroom** shows tracked products, including empty shelves. **Catalog** lists all products alphabetically, including archived ones. Browse by category or search, then tap **Track** to add a product to Stockroom without leaving the list. Tracking does not record a count or assume you have the product.
 
-Choose **We have this** to record presence without a number, **We're out of this** to confirm zero, **Don't track this** to keep the product only in Catalog, or **Not sure** to defer. Use **Undo** to reverse a choice, or change tracking later in Catalog. Removing a product from tracking keeps its count and settings but stops suggestions. Resolve requests and purchases first. Requests-only displays see tracked products and cannot change these decisions.
+Choose **Untrack** in Catalog to keep the product’s count and settings but stop suggestions. Resolve requests, remove the product from the cart and put away purchases first. Requests-only displays see tracked products and cannot change tracking.
 
 **Count type** accepts exact counts, minimums, estimates, plenty, low, in stock, out or unknown. A pickup reduces a numeric estimate or minimum without making it exact. When the estimate or minimum is exhausted, or only a qualitative status was known, the remainder is unknown, not zero. Putting away a purchase with no numeric starting count establishes a minimum. **I'm not sure** flags an existing observation for verification rather than replacing it.
 
@@ -66,7 +66,7 @@ Start with the package you buy and choose **Subdivide unit**. Leave **Package** 
 
 Review the saved count, request quantity, reorder settings and alternate pack sizes in the new units before confirming. If the old count actually represented whole packages, recount after saving. Sync pending work, remove the item from the cart, resolve requests and put away purchases first. Changes sent later using the old units require review.
 
-You can also start with the smallest unit and choose **+ Add larger unit**. **Initial inventory** (**Count** on phones) shows only uncounted items. With six rolls per pack and five packs per case, enter one full case, two additional packs and three loose rolls for 45 rolls. **Count zero** records an empty shelf; **Skip** leaves the count unknown.
+You can also start with the smallest unit and choose **+ Add larger unit**. To count a tracked product, tap its pencil and choose **Count**. With six rolls per pack and five packs per case, enter one full case, two additional packs and three loose rolls for 45 rolls. Enter zero for an empty shelf or select **Unknown** if you haven’t counted it.
 
 Choose **Refrigerator** or **Freezer** in an item's category to separate cold storage from pantry goods. Changing categories does not change counts or shopping rules.
 
@@ -90,7 +90,7 @@ After deploying the updated app, sync all browsers, finish carts and export the 
 
 Use a JSON array with one record per product. Supply a `name` and either a `costco` digit string (keep leading zeros) or `costco: ""` and a stable `sourceId`. Optional fields are `category`, `spec`, `lastPurchase` (`YYYY-MM-DD`), `receipts` (number of distinct receipts, not units), `shelf` (short observation), and `photoFile` (selected JPEG filename, at most 512,000 bytes) or `photo` (existing D1 photo UUID). Do not include transaction records, stock or credentials.
 
-New products enter Review unless `catalogOnly: true`. To move a legacy imported placeholder into Review or Catalog only, include `placeholderVersion` from the original import or enrichment, **not** a newly read item version. Omit it for manually created products. Counts, edits, rules, open work, archived items and prior review decisions are protected. Reapplying the same file does not duplicate products or photos. Corrected import metadata can update source-managed fields, not household overrides. Ambiguous matches are rejected. Keep private files and exports out of the repository.
+New products start in Catalog only. To identify an untouched legacy placeholder, include `placeholderVersion` from the original import or enrichment, **not** a newly read item version. Omit it for manually created products. Matched placeholders move to Catalog only unless they have shelf evidence; `catalogOnly: true` explicitly includes those too. Counts, edits, rules, open work, archived items and prior tracking decisions are protected. Reapplying the same file does not duplicate products or photos. Corrected import metadata can update source-managed fields, not household overrides. Ambiguous matches are rejected. Keep private files and exports out of the repository.
 
 ## Private deployment
 
