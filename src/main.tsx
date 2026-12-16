@@ -89,16 +89,15 @@ function receipt(s: State, cmd: Command) {
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
 function PasskeySetup({ stage, close, blocked }: {
-  stage: 'start' | 'ready' | 'returned'; close: () => void; blocked: string
+  stage: 'start' | 'ready'; close: () => void; blocked: string
 }) {
   return <Dialog title="Set up a passkey" close={close}>
     {stage === 'start' && <p>To show the sign-in choices, we’ll log you out of all Cloudflare Access apps. This browser stays signed in to Stockroom.</p>}
-    {stage === 'returned' && <p>Stockroom can’t tell whether you saved a passkey. If Cloudflare skipped setup, choose <strong>Refresh Cloudflare sign-in</strong> and try again.</p>}
     <p className="passkey-help">Before entering your email, choose <strong>Sign in with a passkey</strong>, then <strong>Don’t have a passkey? Set one up</strong>. Follow Cloudflare’s prompts and return to Stockroom.</p>
     {blocked ? <p role="alert">{blocked}</p> : stage === 'ready' ?
       <button type="button" className="primary" onClick={() => location.assign('/api/email?setup=1')}>Open Cloudflare</button> :
       <button type="button" className="primary" onClick={() => refreshAccess(true)}>Refresh Cloudflare sign-in</button>}
-    <button type="button" onClick={close}>{stage === 'returned' ? 'Done' : 'Cancel'}</button>
+    <button type="button" onClick={close}>Cancel</button>
   </Dialog>
 }
 function App() {
@@ -119,10 +118,8 @@ function App() {
   const [query, search] = useState('')
   const [view, setView] = useState('Stockroom')
   const [modal, open] = useState<Modal>()
-  const [setup, setSetup] = useState<'start' | 'ready' | 'returned' | null>(() => {
-    const step = new URLSearchParams(location.search).get('passkey')
-    return step === 'ready' || step === 'returned' ? step : null
-  })
+  const [setup, setSetup] = useState<'start' | 'ready' | null>(() =>
+    new URLSearchParams(location.search).get('passkey') === 'ready' ? 'ready' : null)
   useEffect(() => {
     if (preview) return
     const params = new URLSearchParams(location.search)

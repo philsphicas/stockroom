@@ -54,7 +54,7 @@ async function route(req: Request, env: Env) {
   if (req.method === 'GET' && path === 'email') {
     // Access may skip the chooser. Setup must never consume a pending sign-in.
     if (url.searchParams.has('setup')) return new Response(null, { status: 303,
-      headers: { 'Cache-Control': 'no-store', Location: '/?passkey=returned' } })
+      headers: { 'Cache-Control': 'no-store', Location: '/' } })
     const config = await access()
     const assertion = req.headers.get('Cf-Access-Jwt-Assertion')
     const name = cookie('__Host-stockroom_login')
