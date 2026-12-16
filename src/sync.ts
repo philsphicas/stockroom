@@ -4,6 +4,7 @@ import { apply, command, empty, type Action, type Command, type Device, type Sta
 import { mergeCatalog } from './catalog'
 
 export const preview = import.meta.env.MODE === 'preview'
+export const privatePreview = import.meta.env.MODE === 'private-preview'
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public bootstrap = false, public email = false) { super(message) }

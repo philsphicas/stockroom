@@ -15,6 +15,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.search:focus-with
 header{background:var(--gold);border-bottom:1px solid #e3bf52;position:sticky;top:0;z-index:3}
 .wrap{max-width:1660px;margin:auto;padding-inline:var(--gap)}
 header .wrap{height:78px}
+header .wrap.preview-label{height:auto;padding-bottom:6px;font-size:14px;font-weight:600}
 .brand{font:bold 34px/1 Georgia,serif;letter-spacing:-1.65px}
 .brand svg{width:43px;height:45px}
 header button{border:1px solid var(--ink);background:transparent}

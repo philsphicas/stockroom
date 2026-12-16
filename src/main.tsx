@@ -4,7 +4,7 @@ import { Check, ClipboardList, Minus, Pencil, Plus, RefreshCw, Search, Settings,
 import { available, categories, exact, plan, requestFor, substitutes, type Action, type Command, type Item, type Need, type State } from './model'
 import { tracked, undecided } from './catalog'
 import { Review } from './review'
-import { preview, refreshAccess, useSync } from './sync'
+import { preview, privatePreview, refreshAccess, useSync } from './sync'
 import { Access, ItemForm } from './manage'
 import { Approve, joinHousehold, readApproval, SignIn, useAccessDelay } from './signin'
 import { Inventory, Observation, observation, packaging } from './counting'
@@ -13,6 +13,7 @@ import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, valu
 import './style.css'
 
 function readInvite() {
+  if (privatePreview) return ''
   if (!location.hash.startsWith('#join=')) return ''
   const code = location.hash.slice(6)
   history.replaceState(null, '', location.pathname)
@@ -302,7 +303,7 @@ function App() {
         {!display && <button className="solid" aria-label="Shopping" aria-haspopup="dialog" onClick={() => show('#shopping')}>
           <ShoppingBasket className="wide" size={21} /><span>Shop<span className="wide">ping list</span></span><span className="badge">{shopCount}</span></button>}
       </div>
-    </div></header>
+    </div>{privatePreview && <div className="wrap preview-label">Private preview · Changes stay here</div>}</header>
     <main className={`wrap layout${shelves ? '' : ' browse'}`}>
       <section>
       {!overlay && notices}

@@ -4,7 +4,7 @@ import { QRCodeCanvas } from 'qrcode.react'
 import { baseUnit, categories, factor, type Device, type Item, type State } from './model'
 import { countBreakdown, Observation, observation, packaging } from './counting'
 import { tracked } from './catalog'
-import { api, preview } from './sync'
+import { api, preview, privatePreview } from './sync'
 import { inLocalCart } from './shopping'
 import { date, Dialog, NumberField, Picture, quantity, stock, value, type Props } from './ui'
 
@@ -276,7 +276,7 @@ export function Access({ s, device, close, logout, setup }: {
     {error && <p role="alert">{error}</p>}
     {!invite && <div className="row"><strong className="grow">{device.name}</strong><button type="button" disabled={busy} onClick={logout}>Log out</button></div>}
     {!invite && setup && <button type="button" disabled={busy} onClick={setup}>Set up a passkey</button>}
-    {!invite && <button type="button" className="primary" disabled={busy} onClick={() => issue('member')}>{busy ? 'Creating code…' : 'Add device'}</button>}
+    {!privatePreview && !invite && <button type="button" className="primary" disabled={busy} onClick={() => issue('member')}>{busy ? 'Creating code…' : 'Add device'}</button>}
     {invite && <section className="pair">
       <label>Permissions<select value={invite.role} onChange={e => issue(e.target.value === 'display' ? 'display' : 'member')}>
         <option value="member">Full access</option><option value="display">Requests only (HomeView)</option>

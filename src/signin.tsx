@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { QRCodeCanvas } from 'qrcode.react'
-import { api, ApiError } from './sync'
+import { api, ApiError, privatePreview } from './sync'
 
 type Pair = { approval: string; expires: number }
 
@@ -29,6 +29,7 @@ export async function joinHousehold(code: string, name?: string) {
 }
 
 export function readApproval() {
+  if (privatePreview) return ''
   const hash = location.hash
   if (!hash.startsWith('#approve=') && hash !== '#signed-in' && hash !== '#email-failed') return ''
   history.replaceState(null, '', location.pathname)
@@ -122,7 +123,7 @@ function Waiting({ pair, close }: { pair: Pair; close: () => void }) {
 export function SignIn({ name, email, approval, cancel, report, invitation }: {
   name: string; email: boolean; approval: string; cancel: () => void; report: (e: unknown) => void; invitation: string
 }) {
-  const [pair, setPair] = useState<Pair | null>(() => invitation ? null : JSON.parse(sessionStorage.getItem('pair') ?? 'null'))
+  const [pair, setPair] = useState<Pair | null>(() => privatePreview || invitation ? null : JSON.parse(sessionStorage.getItem('pair') ?? 'null'))
   const delay = useAccessDelay()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -154,17 +155,19 @@ export function SignIn({ name, email, approval, cancel, report, invitation }: {
   }
   if (pair && !approval) return <Waiting pair={pair} close={() => setPair(null)} />
   return <>
+    {privatePreview && <p><strong>Private preview.</strong> Changes here won’t affect your household inventory.</p>}
+    {privatePreview && !email && <p>Sign-in isn’t available yet. Reload once the preview is ready.</p>}
     {approval && <p>Sign in as a full member to review this device. Signing in alone does not approve it.</p>}
     {email && <>
-      {!approval && <p>Signing in gives this browser <strong>full household access</strong>. If offered, choose a nearby phone in the passkey prompt.</p>}
+      {!approval && !privatePreview && <p>Signing in gives this browser <strong>full household access</strong>. If offered, choose a nearby phone in the passkey prompt.</p>}
       {delay > 0 && <p>Cloudflare is signing out. Sign in again in {delay} seconds.</p>}
       <button className={invitation ? '' : 'primary'} disabled={busy || delay > 0} onClick={() => start(true)}>Sign in with passkey or email</button>
     </>}
-    {approval ? <button onClick={cancel}>Cancel</button> : <>
+    {!privatePreview && (approval ? <button onClick={cancel}>Cancel</button> : <>
       <p>For a <strong>requests-only display</strong> or a browser that can’t sign in, ask a full member to approve this device in Stockroom.</p>
       <button disabled={busy} onClick={() => start(false)}>Show Stockroom approval QR code</button>
-    </>}
-    <details open={!!invitation || !email}>
+    </>)}
+    {!privatePreview && <details open={!!invitation || !email}>
       <summary>Have an invitation code?</summary>
       <form onSubmit={async e => {
         e.preventDefault()
@@ -183,6 +186,6 @@ export function SignIn({ name, email, approval, cancel, report, invitation }: {
         <label>One-time invitation code<input key={invitation} name="code" required autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} defaultValue={invitation} /></label>
         <button disabled={busy} className={invitation ? 'primary' : ''}>Join household</button>
       </form>
-    </details>
+    </details>}
   </>
 }

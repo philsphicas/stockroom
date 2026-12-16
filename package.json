@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "build:preview": "tsc --noEmit && vite build --mode preview --outDir .wrangler/preview-dist",
+    "build:private-preview": "tsc --noEmit && vite build --mode private-preview --outDir .wrangler/private-dist && node scripts/builds-preview.mjs",
     "deploy:production": "node scripts/builds-production.mjs && wrangler deploy --config .wrangler/builds.json",
     "dev": "npm run build && wrangler d1 migrations apply stockroom --local && wrangler dev --local --ip 127.0.0.1 --var LOCAL_DEMO:true",
     "build:trial": "tsc --noEmit && vite build --outDir .wrangler/trial-dist",
