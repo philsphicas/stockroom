@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Stockroom</title>
+  <defs>
+    <linearGradient id="ground" x2=".35" y2="1">
+      <stop stop-color="#176650"/>
+      <stop offset="1" stop-color="#09372f"/>
+    </linearGradient>
+    <linearGradient id="front" x2=".2" y2="1">
+      <stop stop-color="#ffe17c"/>
+      <stop offset="1" stop-color="#ffbd42"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ground)" d="M0 0h512v512H0z"/>
+  <path fill="#082e27" opacity=".5" d="M100 198h312v176q0 24-24 24H124q-24 0-24-24z"/>
+  <path fill="url(#front)" d="M100 188h312v176q0 24-24 24H124q-24 0-24-24z"/>
+  <path fill="#e99e35" d="M100 184h312v38H100z"/>
+  <rect x="78" y="123" width="356" height="84" rx="19" fill="#ffda69"/>
+  <path fill="#fff1ac" d="M78 152v-10q0-19 19-19h318q19 0 19 19v10q0-17-19-17H97q-19 0-19 17z"/>
+  <path fill="#fff9e9" d="M216 123h80v84h-80z"/>
+  <path fill="none" stroke="#103f35" stroke-linecap="round" stroke-linejoin="round" stroke-width="30" d="m195 296 42 41 82-86"/>
+</svg>
