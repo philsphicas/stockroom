@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { verifyMember } from '../access'
+import { verifyAdmin } from '../access'
 import { pairingNetwork } from '../worker'
 import preview from '../preview-worker'
-import { getPlatformProxy } from 'wrangler'
+import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler'
+import { readFileSync, readdirSync } from 'node:fs'
 
-test('private previews require a provisioned origin and never accept invitation or pairing routes', async t => {
+test('private previews require a provisioned origin and allow setup only when ready', async t => {
   const local = await getPlatformProxy<{ DB: D1Database }>({ configPath: 'wrangler.jsonc', persist: false })
   t.after(() => local.dispose())
   const db = local.env.DB
@@ -15,14 +16,17 @@ test('private previews require a provisioned origin and never accept invitation 
     preview.fetch(new Request(host + '/api/' + path, { method, headers: { Origin: host } }), { PREVIEW_DB: db })
   await db.exec(`CREATE TABLE preview_site(origin TEXT, ready INTEGER);
 CREATE TABLE email_login(origin TEXT, issuer TEXT, audience TEXT);
+CREATE TABLE admin_identity(origin TEXT,email TEXT);
+INSERT INTO admin_identity VALUES ('https://branch.example','admin@example.invalid');
 INSERT INTO preview_site VALUES ('https://branch.example',0);
 INSERT INTO email_login VALUES ('https://branch.example','https://example.cloudflareaccess.com','test');`)
   assert.equal((await get('email-start', origin, 'POST')).status, 403)
+  assert.equal((await get('pair/start', origin, 'POST')).status, 403)
   assert.equal((await get('state')).status, 401)
   await db.exec('UPDATE preview_site SET ready=1')
   assert.equal((await get('state', 'https://other.example')).status, 403)
   assert.equal((await get('state', 'http://branch.example')).status, 403)
-  for (const path of ['join/start', 'join', 'invite', 'pair/start', 'pair/claim', 'pair/approve', 'pair/cancel'])
+  for (const path of ['join/start', 'join', 'invite', 'bootstrap', 'pair/cancel'])
     assert.equal((await get(path, origin, 'POST')).status, 403)
   for (const path of ['state', 'photos/' + crypto.randomUUID(), 'devices']) {
     const response = await get(path)
@@ -40,7 +44,7 @@ test('pairing groups equivalent IPv6 forms and privacy addresses within one netw
 })
 
 test('email enrollment requires a signed, current user identity for this Access application', async t => {
-  const config = { issuer: 'https://example.cloudflareaccess.com', audience: 'stockroom-test' }
+  const config = { issuer: 'https://example.cloudflareaccess.com', audience: 'stockroom-test', email: 'person@example.invalid' }
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const key = await exportJWK(publicKey)
   t.mock.method(globalThis, 'fetch', async (url: string) => {
@@ -51,9 +55,48 @@ test('email enrollment requires a signed, current user identity for this Access 
     email: 'person@example.invalid', exp: Math.floor(Date.now() / 1000) + 120 }
   const sign = (fields: object, signer = privateKey) =>
     new SignJWT({ ...user, ...fields }).setProtectedHeader({ alg: 'RS256' }).sign(signer)
-  assert.equal(await verifyMember(await sign({}), config), true)
-  for (const fields of [{ aud: 'other' }, { iss: 'other' }, { exp: 1 }, { email: null }, { type: 'org' }])
-    assert.equal(await verifyMember(await sign(fields), config), false)
+  assert.equal(await verifyAdmin(await sign({}), config), true)
+  for (const fields of [{ aud: 'other' }, { iss: 'other' }, { exp: 1 }, { email: null }, { email: 'other@example.invalid' }, { type: 'org' }])
+    assert.equal(await verifyAdmin(await sign(fields), config), false)
   const other = await generateKeyPair('RS256')
-  assert.equal(await verifyMember(await sign({}, other.privateKey), config), false)
+  assert.equal(await verifyAdmin(await sign({}, other.privateKey), config), false)
+
+  const local = await getPlatformProxy<{ DB: D1Database }>({ configPath: 'wrangler.jsonc', persist: false })
+  t.after(() => local.dispose())
+  const db = local.env.DB
+  for (const file of readdirSync('migrations').filter(f => f.endsWith('.sql')).sort()) {
+    const queries = unstable_splitSqlQuery(readFileSync(`migrations/${file}`, 'utf8'))
+    await db.batch(queries.map(q => db.prepare(q)))
+  }
+  const origin = 'https://branch.example'
+  await db.exec(`CREATE TABLE preview_site(origin TEXT, ready INTEGER);
+INSERT INTO preview_site VALUES ('https://branch.example',1);`)
+  await db.prepare('INSERT INTO email_login VALUES (?,?,?)').bind(origin, config.issuer, config.audience).run()
+  await db.prepare('INSERT INTO admin_identity VALUES (?,?)').bind(origin, config.email).run()
+  const request = (path: string, cookie: string, data?: object, assertion = '') =>
+    preview.fetch(new Request(`${origin}/api/${path}`, {
+      method: data ? 'POST' : 'GET', headers: { Origin: origin, Cookie: cookie, 'Cf-Access-Jwt-Assertion': assertion },
+      body: JSON.stringify(data),
+    }), { PREVIEW_DB: db })
+  const login = async (cookie: string, assertion: string) => {
+    const start = await request('email-start', cookie, { name: 'Phone' })
+    const marker = start.headers.get('set-cookie')!.split(';')[0]
+    const response = await request('email', `${marker}; ${cookie}`, undefined, assertion)
+    return response
+  }
+  assert.equal((await login('', await sign({ email: 'other@example.invalid' }))).headers.get('location'), '/#email-failed')
+  const admin = await login('', await sign({}))
+  assert.equal(admin.headers.get('location'), '/#signed-in')
+  const cookie = admin.headers.getSetCookie().find(c => c.startsWith('stockroom='))!.split(';')[0]
+  const start = await request('pair/start', '', {})
+  const { approval } = await start.json<{ approval: string }>()
+  const claim = start.headers.get('set-cookie')!.split(';')[0]
+  assert.equal((await request('pair/approve', cookie, { approval, name: 'Kitchen' })).status, 200)
+  assert.equal((await request('pair/claim', claim, { approval })).status, 200)
+  assert.equal((await request('devices', claim)).status, 403)
+  const before = await (await request('state', claim)).json<{ device: { id: string } }>()
+  assert.equal((await login(claim, await sign({}))).headers.get('location'), '/#signed-in')
+  const devices = await (await request('devices', claim)).json<{id: string; name: string}[]>()
+  assert.equal(devices.length, 2)
+  assert.equal(devices.find(d => d.id === before.device.id)?.name, 'Kitchen')
 })

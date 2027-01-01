@@ -171,17 +171,16 @@ img.product{object-fit:contain;mix-blend-mode:multiply}
 #grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:700px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}.request img.product{height:140px}.buy img.product{width:72px;height:80px}}
 
-main.welcome { display:block; max-width:440px; margin:10vh auto!important; padding:24px }
+main.welcome { display:block; max-width:440px; margin:clamp(18px,10vh,110px) auto!important; padding:24px }
+.welcome .brand { justify-content:center; font-size:25px; letter-spacing:-.8px; margin-bottom:22px }
+.welcome .brand svg { display:block; background:var(--gold); padding:7px; width:42px; height:42px; border-radius:12px }
+.welcome h1 { text-align:center; font-size:30px; letter-spacing:-.7px; margin-bottom:18px }
 .welcome form,.welcome button { margin-top:16px }
 .welcome input { display:block; width:100% }
 .welcome button { width:100% }
 .welcome p,.welcome h2 { margin-top:16px }
-.welcome small { display:block; margin-top:16px }
-.welcome details { margin-top:20px; border-top:1px solid var(--line) }
-.welcome summary { cursor:pointer; padding:12px 0; font-weight:600 }
-.welcome details form { margin-top:0 }
-.welcome form button { margin-top:0 }
-.match-code { display:block; text-align:center; font-size:28px; letter-spacing:.15em; margin-block:12px }
+.admin-link { font-size:15px; margin-top:0!important }
+.match-code { display:block; text-align:center; font:600 27px/1.3 ui-monospace,monospace; letter-spacing:.12em; margin-block:14px; color:var(--green) }
 .primary { background:var(--green); border-color:var(--green); color:white }
 .tile-label { display:grid; min-width:0; justify-content:center }
 .tile-label::before,.tile-label>span { grid-area:1/1; align-self:center }
@@ -222,10 +221,9 @@ summary { cursor:pointer; padding:10px 0; font-weight:600 }
 dialog .feedback { position:sticky; bottom:6px; left:0; transform:none; margin:auto }
 fieldset { margin:0; padding:0; border:0; min-width:0 }
 fieldset>button { margin:8px 8px 0 0 }
-.passkey-help { margin:16px 0 8px; line-height:1.5 }
-.pair { margin-top:16px; overflow-wrap:anywhere }
+.pair { text-align:center; overflow-wrap:anywhere }
 .pair canvas { display:block; margin:auto; max-width:100%; height:auto!important }
-form .device { align-items:center; margin:12px 0; gap:6px; overflow-wrap:anywhere }
+form .device { align-items:center; flex-wrap:wrap; margin:12px 0; gap:6px; overflow-wrap:anywhere }
 form .device button { flex:none }
 form input[type=checkbox] { display:inline-block; width:20px; height:20px; min-height:0; vertical-align:middle }
 form input[type=file] { padding:8px; height:auto }
@@ -239,7 +237,6 @@ form input[type=file] { padding:8px; height:auto }
 .picture:not(img) { display:grid; place-items:center; width:100%; height:148px; font-size:64px; border-radius:12px }
 .catalog-card .picture { height:clamp(120px,25vw,156px); padding:8px }
 .entry .picture:not(img),.buy .picture:not(img) { width:56px; height:56px; font-size:32px }
-.display .request { min-height:320px }
 @media(max-width:620px) {
   .status .sync-detail { display:block; font-size:12px }
   .sync-detail::before { content:'' }
@@ -259,4 +256,31 @@ form input[type=file] { padding:8px; height:auto }
   header .badge { display:none }
   .brand { font-size:17px }
   .tools h1 { font-size:23px }
+}
+@media(max-height:460px) {
+  main.welcome { margin:0 auto!important; padding:14px }
+  .welcome:has(.pair) .brand { display:none }
+  .welcome .pair { display:grid; grid-template-columns:1fr 1fr; align-items:center; min-height:calc(100dvh - 28px); align-content:center; gap:10px }
+  .pair canvas { grid-column:1; grid-row:1 / span 4 }
+  .pair h1,.pair .match-code,.pair button,.pair p { grid-column:2; margin:0 }
+  .pair h1 { font-size:25px; text-wrap:balance }
+  header .wrap { height:52px }
+  header .wrap.preview-label { height:auto; font-size:12px }
+  header { position:static }
+  main.layout { margin-top:8px!important }
+  .views { margin-bottom:8px }
+  .tools h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .tools .search { order:0; flex:1; min-width:130px }
+  .tools .manage-tools { margin:0 }
+  .sheet .toolbar select { flex:1; min-height:44px; width:120px }
+  .sheet .toolbar button { padding-inline:8px }
+  .sheet .search { margin:4px 0 }
+  .sheet .toolbar { padding-block:4px }
+  .sheet .toolbar,dialog .feedback { position:static }
+  dialog { max-height:98dvh }
+  .dialogHead { padding:4px 12px }
+  .dialogHead h2 { font-size:22px; overflow-wrap:anywhere }
+  .pad { padding:12px }
+  .request img.product,.tile .picture:not(img),.catalog-card .picture { height:90px }
+  .feedback { padding:5px 10px; font-size:14px }
 }

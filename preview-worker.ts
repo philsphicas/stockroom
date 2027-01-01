@@ -7,7 +7,7 @@ export default {
     const denied = () => Response.json({ error: 'Private preview unavailable.' },
       { status: 403, headers: { 'Cache-Control': 'no-store' } })
     if (!db || protocol !== 'https:' ||
-        !/^\/api\/(state|actions|photos(?:\/[\da-fA-F-]{36})?|email-start|email|logout|devices|rename|revoke)$/.test(pathname))
+        !/^\/api\/(state|actions|photos(?:\/[\da-fA-F-]{36})?|email-start|email|pair\/(?:start|claim|approve)|logout|devices|rename|revoke)$/.test(pathname))
       return denied()
     const site = await db.prepare(`SELECT ready FROM preview_site JOIN email_login USING(origin)
       WHERE origin=?`).bind(origin).first<{ ready: number }>()

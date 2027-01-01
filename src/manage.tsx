@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Camera, ScanBarcode, X } from 'lucide-react'
-import { QRCodeCanvas } from 'qrcode.react'
 import { baseUnit, categories, factor, type Device, type Item, type State } from './model'
 import { countBreakdown, Observation, observation, packaging } from './counting'
 import { tracked } from './catalog'
-import { api, preview, privatePreview } from './sync'
+import { api, preview } from './sync'
+import { AdminSignIn } from './signin'
 import { inLocalCart } from './shopping'
 import { date, Dialog, NumberField, Picture, quantity, stock, value, type Props } from './ui'
 
@@ -226,46 +226,25 @@ async function exportData(s: State) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
-type Invitation = { id: string; code: string; expires: number; role: Device['role'] }
-export function Access({ s, device, close, logout, setup }: {
-  s: State; device: Device; close: () => void; logout: () => void; setup?: () => void
+export function Access({ s, device, close, logout, cloudflare }: {
+  s: State; device: Device; close: () => void; logout: () => void; cloudflare?: boolean
 }) {
-  const [devices, setDevices] = useState<(Device & { expires: number | null })[]>([])
-  const [invite, setInvite] = useState<Invitation>()
+  const [devices, setDevices] = useState<Device[]>([])
+  const [removing, setRemoving] = useState<Device>()
   const [editing, setEditing] = useState<Device>()
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function load() { setDevices(await api('devices', undefined, device.id)) }
   useEffect(() => {
-    load().catch(e => setError(e instanceof TypeError ? 'Reconnect to manage devices or log out.' : String(e)))
-  }, [])
-  useEffect(() => {
-    if (!invite) return
-    let active = true
-    const timer = setInterval(async () => {
-      try {
-        const list = await api<typeof devices>('devices', undefined, device.id)
-        if (!active) return
-        setDevices(list)
-        if (!list.some(d => d.id === invite.id && d.expires === invite.expires)) setInvite(undefined)
-      } catch (e) { if (active) setError(String(e)) }
-    }, 4000)
-    return () => { active = false; clearInterval(timer) }
-  }, [invite])
-  async function issue(role: Device['role']) {
-    setBusy(true)
-    setError('')
-    setInvite(undefined)
-    try {
-      const result = await api<Invitation>('invite', { role, replace: invite?.id }, device.id)
-      setInvite({ ...result, role })
-    } catch (e) {
-      setError(`${e} Check pending invitations and revoke any unused code before trying again.`)
-    } finally {
-      setBusy(false)
-      load().catch(e => setError(String(e)))
-    }
-  }
+    if (device.admin) load().catch(e => setError(e instanceof TypeError ? 'Reconnect to manage devices.' : String(e)))
+  }, [device.admin])
+  if (removing) return <Dialog title={`Remove ${removing.name}?`} close={() => setRemoving(undefined)} submit={async () => {
+    await api('revoke', { id: removing.id }, device.id)
+    await load()
+  }}>
+    <p>This device will lose access when it connects. Sync its pending changes first.</p>
+    <button className="primary">Remove device</button>
+    <button type="button" onClick={() => setRemoving(undefined)}>Cancel</button>
+  </Dialog>
   if (editing) return <Dialog key={editing.id} title="Rename device" close={() => setEditing(undefined)} submit={async data => {
     await api('rename', { id: editing.id, name: value(data, 'name') }, device.id)
     await load()
@@ -275,30 +254,15 @@ export function Access({ s, device, close, logout, setup }: {
   </Dialog>
   return <Dialog title="Household access" close={close}>
     {error && <p role="alert">{error}</p>}
-    {!invite && <div className="row"><strong className="grow">{device.name}</strong><button type="button" disabled={busy} onClick={logout}>Log out</button></div>}
-    {!invite && setup && <button type="button" disabled={busy} onClick={setup}>Set up a passkey</button>}
-    {!privatePreview && !invite && <button type="button" className="primary" disabled={busy} onClick={() => issue('member')}>{busy ? 'Creating code…' : 'Add device'}</button>}
-    {invite && <section className="pair">
-      <label>Permissions<select value={invite.role} onChange={e => issue(e.target.value === 'display' ? 'display' : 'member')}>
-        <option value="member">Full access</option><option value="display">Requests only (HomeView)</option>
-      </select></label>
-      <small>{invite.role === 'member' ? 'Can manage stock, shopping and household access.' : 'Can view items and manage requests, but cannot change stock.'} Changing permissions replaces this code.</small>
-      <QRCodeCanvas value={`${location.origin}/#join=${invite.code}`} size={245} minVersion={6} marginSize={4} level="M" aria-label="One-time invitation QR code" />
-      <p>Scan with iPhone Camera, tap the link and choose Join household. This code works once within 15 minutes.</p>
-      <label>Or enter this code in the Home Screen app or at {location.host}
-        <input readOnly value={invite.code} onFocus={e => e.target.select()} />
-      </label>
-    </section>}
-    {devices.map(d => <div className="row device" key={d.id}><span>{d.name || 'Pending invitation'}
-      <small>{d.role === 'member' ? 'Full access' : 'Requests only'}{d.id === device.id ? ' · This browser' : d.expires ? ` · Expires ${new Date(d.expires).toLocaleTimeString()}` : ''}</small></span>
-      {!d.expires && <button type="button" onClick={() => setEditing(d)}>Rename</button>}
-      {d.id !== device.id && <button type="button" disabled={busy} onClick={async () => {
-        try {
-          await api('revoke', { id: d.id, pending: !!d.expires }, device.id)
-          if (invite?.id === d.id) setInvite(undefined)
-          await load()
-        } catch (e) { setError(String(e)) }
-      }}>Revoke</button>}</div>)}
+    {!device.admin && <p>{device.name}</p>}
+    {device.admin && devices.map(d => <div className="row device" key={d.id}>
+      <div className="grow"><strong>{d.name}</strong>
+        {!!d.admin && <small> · Admin</small>}{d.id === device.id && <small> · This device</small>}</div>
+      <button type="button" aria-label={`Rename ${d.name}`} onClick={() => setEditing(d)}>Rename</button>
+      {d.id !== device.id && <button type="button" aria-label={`Remove ${d.name}`} onClick={() => setRemoving(d)}>Remove</button>}
+    </div>)}
+    {!device.admin && cloudflare && <AdminSignIn name={device.name} device={device.id} />}
     <button type="button" onClick={() => exportData(s).catch(e => setError(String(e)))}>Export inventory & photos</button>
+    <button type="button" onClick={logout}>Remove this device</button>
   </Dialog>
 }

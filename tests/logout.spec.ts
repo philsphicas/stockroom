@@ -9,13 +9,13 @@ test('logout protects pending work and signs out only this browser across tabs',
   await owner.goto('/')
   await button(owner, 'Start local household').click()
   await settled(owner)
-  await owner.getByLabel('Household access').click()
-  await expect(button(owner, 'Set up a passkey')).toHaveCount(0)
-  await button(owner, 'Add device').click()
-  const code = await owner.locator('.pair input').inputValue()
+  const start = page.waitForResponse('**/api/pair/start')
   await page.goto('/')
-  await page.getByLabel('One-time invitation code').fill(code)
-  await button(page, 'Join household').click()
+  const { approval } = await (await start).json()
+  await owner.goto(`/#approve=${approval}`)
+  await owner.getByLabel('Device name').fill('Test phone')
+  await button(owner, 'Approve').click()
+  await expect(owner.getByText(/Approved\./)).toBeVisible()
   await settled(page)
   await page.setViewportSize({ width: 390, height: 844 })
   const other = await page.context().newPage()
@@ -28,7 +28,7 @@ test('logout protects pending work and signs out only this browser across tabs',
   await button(other, 'Add to list').click()
   await expect(other.locator('.sync-detail')).toContainText('1 pending')
   await page.getByLabel('Household access').click()
-  await button(page, 'Log out').click()
+  await button(page, 'Remove this device').click()
   await expect(page.getByRole('dialog')).toContainText(/Reconnect|pending changes/)
   await page.getByRole('dialog').getByText('Cancel', { exact: true }).click()
   await page.context().setOffline(false)
@@ -39,17 +39,17 @@ test('logout protects pending work and signs out only this browser across tabs',
     if (request.url().includes('/api/email')) starts.push(request.url())
   })
   await page.getByLabel('Household access').click()
-  await expect(page.locator('.device')).toHaveCount(2)
+  await expect(page.locator('.device')).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('logout-phone.png') })
-  await button(page, 'Log out').click()
-  await button(page, 'Log out').click()
+  await button(page, 'Remove this device').click()
+  await button(page, 'Remove this device').click()
   for (const tab of [page, other]) {
-    await expect(button(tab, 'Show Stockroom approval QR code')).toBeVisible()
+    await expect(tab.getByLabel("Device setup QR code")).toBeVisible()
     await expect(tab.locator('.tile')).toHaveCount(0)
   }
   expect((await page.request.get('/api/state')).status()).toBe(401)
   await page.reload()
-  await expect(button(page, 'Show Stockroom approval QR code')).toBeVisible()
+  await expect(page.getByLabel("Device setup QR code")).toBeVisible()
   expect(starts).toEqual([])
   await page.context().setOffline(true)
   await other.reload()
@@ -62,94 +62,44 @@ test('logout protects pending work and signs out only this browser across tabs',
 
 test.describe('configured Access origin', () => {
   test.use({ serviceWorkers: 'block' })
-  test('setup never enrolls a new device and logout returns to explicit sign-in', async ({ page, baseURL }, info) => {
-    const device = { id: 'browser', name: 'Test browser', role: 'member' }
-    let enrolled = true
-    const visits: string[] = []
-    await page.route('**/api/state', route => route.fulfill(enrolled ?
-      { json: { device, state: empty(), revision: 1, cloudflare: true } } :
-      { status: 401, json: { error: 'Enrollment required.', email: true } }))
-    await page.route('**/api/devices', route => route.fulfill({ json: [device] }))
-    await page.route('**/api/logout', route => {
-      expect(route.request().headers()['x-stockroom-device']).toBe(device.id)
-      enrolled = false
-      return route.fulfill({ json: { cloudflare: true } })
-    })
-    await page.route('**/cdn-cgi/access/logout?*', route => {
-      const target = new URL(route.request().url()).searchParams.get('returnTo')!
-      expect(target).toBe(baseURL + (enrolled ? '/?passkey=ready' : '/?access=logout'))
-      visits.push('logout')
-      return route.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(target)})</script>` })
-    })
-    page.on('request', req => {
-      if (req.url().includes('/api/email')) visits.push(new URL(req.url()).search)
-    })
-    await page.goto('/')
-    await page.getByLabel('Household access').click()
-    await button(page, 'Set up a passkey').click()
-    await expect(page.getByRole('dialog')).toContainText('stays signed in')
-    await button(page, 'Cancel').click()
-    expect(visits).toEqual([])
-    await page.getByLabel('Household access').click()
-    await button(page, 'Set up a passkey').click()
-    await button(page, 'Refresh Cloudflare sign-in').click()
-    await expect(button(page, 'Open Cloudflare')).toBeEnabled()
-    expect(visits).toEqual(['logout'])
-    for (const width of [1280, 320]) {
-      await page.setViewportSize({ width, height: 760 })
-      const dialog = page.getByRole('dialog')
-      await expect(dialog).toContainText('Don’t have a passkey? Set one up')
-      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-      await dialog.screenshot({ path: info.outputPath(`setup-${width}.png`) })
-    }
-    await button(page, 'Open Cloudflare').click()
-    const inventory = async () => {
-      await expect(page.getByRole('heading', { name: 'On the shelves' })).toBeVisible()
-      await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page).toHaveURL(baseURL + '/')
-    }
-    await inventory()
-    await page.goto('/?passkey=returned')
-    await inventory()
-    await page.reload()
-    await inventory()
-    await page.goto('about:blank')
-    await page.goto('/#signed-in')
-    await inventory()
-    expect(visits).toEqual(['logout', '?setup=1'])
-    await page.getByLabel('Household access').click()
-    await expect(button(page, 'Set up a passkey')).toBeEnabled()
-    await button(page, 'Log out').click()
-    await expect(page.getByRole('dialog')).toContainText('all Cloudflare Access apps')
-    await button(page, 'Log out').click()
-    await expect(button(page, 'Sign in with passkey or email')).toBeEnabled()
-    await page.reload()
-    await expect(button(page, 'Sign in with passkey or email')).toBeVisible()
-    expect(visits).toEqual(['logout', '?setup=1', 'logout'])
-  })
-
-  for (const failure of ['lost response', 'cache cleanup']) {
-    test(`finishes Access logout after ${failure}`, async ({ page }) => {
-      let enrolled = true
-      const device = { id: 'example', name: 'Example', role: 'member' }
-      await page.route('**/api/state', route => route.fulfill(enrolled ?
-        { json: { device, state: empty(), revision: 1, cloudflare: true } } :
+  for (const enrolled of [true, false]) {
+    test(`admin sign-in resumes approval with enrolled=${enrolled}`, async ({ page }) => {
+      const device = { id: crypto.randomUUID(), role: 'member', name: 'Test' }
+      const approval = crypto.randomUUID()
+      let admin = false
+      await page.route('**/api/state', route => route.fulfill(enrolled || admin ?
+        { json: { device: { ...device, admin }, state: empty(), revision: 1, cloudflare: true } } :
         { status: 401, json: { email: true } }))
-      await page.route('**/api/devices', route => route.fulfill({ json: [device] }))
-      await page.route('**/api/logout', route => {
-        enrolled = false
-        return failure === 'lost response' ? route.abort() : route.fulfill({ json: { cloudflare: true } })
+      await page.route('**/api/email-start', route => route.fulfill({ json: {} }))
+      await page.route('**/api/email', route => {
+        admin = true
+        return route.fulfill({ contentType: 'text/html', body: `<script>location.replace('/#signed-in')</script>` })
       })
-      await page.route('**/cdn-cgi/access/logout?*', route => route.fulfill({ body: 'Access logout' }))
-      await page.goto('/')
-      await page.getByLabel('Household access').click()
-      if (failure === 'cache cleanup') await page.evaluate(() => {
-        caches.delete = async () => { throw new Error('Cache unavailable') }
-      })
-      await button(page, 'Log out').click()
-      await button(page, 'Log out').click()
-      await expect(page).toHaveURL(/\/cdn-cgi\/access\/logout\?returnTo=/)
-      expect(enrolled).toBe(false)
+      await page.goto(`/#approve=${approval}`)
+      await button(page, 'Admin sign-in').click()
+      await expect(page.locator('.match-code')).toHaveText(approval.slice(0, 6).toUpperCase())
+      await expect(page.getByLabel('Device name')).toBeVisible()
     })
   }
+  test('failed promotion keeps inventory open and explains how to retry', async ({ page }) => {
+    const device = { id: crypto.randomUUID(), name: 'Kitchen', role: 'member' }
+    await page.route('**/api/state', route => route.fulfill({ json: { device, state: empty(), revision: 1, cloudflare: true } }))
+    await page.goto('/#email-failed')
+    await expect(page.getByRole('alert')).toContainText('Admin sign-in failed')
+    await button(page, 'Dismiss').click()
+    await page.getByLabel('Household access').click()
+    await expect(button(page, 'Admin sign-in')).toBeVisible()
+  })
+  test('setup replaces an expired QR without user input even with a fast clock', async ({ page }) => {
+    await page.clock.install({ time: new Date(Date.now() + 3_600_000) })
+    let count = 0
+    await page.route('**/api/state', route => route.fulfill({ status: 401, json: { email: true } }))
+    await page.route('**/api/pair/start', route => route.fulfill({ json: {
+      approval: `${++count === 1 ? 'aaaaaa' : 'bbbbbb'}00-1111-4111-8111-111111111111`, lifetime: 1000,
+    } }))
+    await page.route('**/api/pair/claim', route => route.fulfill({ json: { joined: false } }))
+    await page.goto('/')
+    await expect(page.locator('.match-code')).toHaveText('AAAAAA')
+    await expect(page.locator('.match-code')).toHaveText('BBBBBB')
+  })
 })

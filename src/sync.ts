@@ -87,16 +87,10 @@ function storage(invalidate: () => void) {
   }
 }
 type Begin = ReturnType<typeof storage>
-export function refreshAccess(setup: boolean) {
-  const url = new URL('/cdn-cgi/access/logout', location.origin)
-  url.searchParams.set('returnTo', location.origin + (setup ? '/?passkey=ready' : '/?access=logout'))
-  location.replace(url)
-}
-function returnToSignIn(cloudflare = false) {
+function returnToSignIn() {
   for (const key of ['gaps', 'pair', 'approval']) sessionStorage.removeItem(key)
   history.replaceState(null, '', location.pathname)
-  if (cloudflare) refreshAccess(false)
-  else location.reload()
+  location.reload()
 }
 async function localData(begin: Begin) {
   const tx = await begin(['snapshot', 'queue'], 'readonly')
@@ -206,9 +200,9 @@ export function useSync() {
     if (!cached) return
     const state = replay(cached, rows)
     const local = rows.filter(r => r.device === cached.device.id)
-    const previous = cached.device.role === 'member' ? rows.filter(r => r.device !== cached.device.id).map(r => ({
+    const previous = rows.filter(r => r.device !== cached.device.id).map(r => ({
       ...r, error: 'From a previous enrollment. Check what was saved and re-enter any missing work before dismissing. This will not sync automatically.',
-    })) : []
+    }))
     if (!preview) checkCache(state, navigator.onLine)
     setQueue([...local, ...previous])
     setSnapshot({ ...cached, state })
@@ -253,7 +247,7 @@ export function useSync() {
       let latest = await api<Snapshot>('state')
       if (sessionStorage.getItem('check-logout')) {
         sessionStorage.removeItem('check-logout')
-        setError('Stockroom is still signed in. Try logging out again.')
+        setError('This device is still connected. Try removing it again.')
       }
       setJoin(undefined)
       for (const row of (await localData(begin)).rows) {
@@ -305,7 +299,6 @@ export function useSync() {
         if (window.caches) await caches.delete('photos').catch(e => setError(String(e)))
         if (sessionStorage.getItem('check-logout')) {
           sessionStorage.removeItem('check-logout')
-          if (e.email) refreshAccess(false)
         }
       } else {
         setOnline(false)
@@ -362,7 +355,6 @@ export function useSync() {
       // Older tabs check this marker inside their queue transaction but don't
       // participate in the edits lock. Drain those transactions before logout.
       localStorage.setItem('signed-out', `pending:${id}`)
-      let result: { cloudflare?: boolean }
       try {
         if ((await localData(begin)).rows.some(row => row.device === id))
           throw new Error('Sync or resolve pending changes before logging out.')
@@ -371,7 +363,7 @@ export function useSync() {
         throw e
       }
       try {
-        result = await api('logout', {}, id)
+        await api('logout', {}, id)
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
           localStorage.removeItem('signed-out')
@@ -379,7 +371,7 @@ export function useSync() {
         }
         // A lost response may follow a committed logout. Only an online
         // state check may restore the local snapshot in that case.
-        if (snapshot.cloudflare) sessionStorage.setItem('check-logout', '1')
+        sessionStorage.setItem('check-logout', '1')
         localStorage.setItem('signed-out', `logout:${id}`)
         returnToSignIn()
         return
@@ -393,12 +385,12 @@ export function useSync() {
         await Promise.all([tx.store.delete('current'), tx.done])
         if (window.caches) await caches.delete('photos')
       } catch {
-        if (result.cloudflare) return returnToSignIn(true)
-        setError('Logged out, but offline data could not be removed. Reconnect and reload to retry cleanup.')
+        setError('Device removed, but offline data could not be cleared. Reconnect and reload to retry cleanup.')
+        setEmail(!!snapshot.cloudflare)
         setJoin(false)
         return
       }
-      returnToSignIn(result.cloudflare)
+      returnToSignIn()
     }))
   }
   async function send(action: Action, photo?: Blob, id: string = crypto.randomUUID()) {

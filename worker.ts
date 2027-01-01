@@ -1,13 +1,12 @@
 import { z } from 'zod'
-import { verifyMember, type AccessConfig } from './access'
-import { allowed, apply, command, Conflict, type Device, type State } from './src/model'
+import { verifyAdmin, type AccessConfig } from './access'
+import { apply, command, Conflict, type Device, type State } from './src/model'
 
 interface Env { DB: D1Database; PHOTOS?: R2Bucket; LOCAL_DEMO?: string; LAYOUT_TRIAL?: string; PHOTO_PREVIEW?: string }
 const json = (body: unknown, status = 200, headers = {}) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
 const problem = (error: string, status = 400) => json({ error }, status)
 const deviceName = z.string().trim().min(1).max(60)
-const role = z.enum(['member', 'display'])
 const pairUnavailable = () => problem('This code expired or was already used. Start again on the other device.', 410)
 async function digest(token: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
@@ -42,96 +41,81 @@ async function route(req: Request, env: Env) {
   // Cookies are shared across ports, unlike IndexedDB and service workers.
   const trial = local && env.LAYOUT_TRIAL === 'true'
   const cookieName = trial ? 'stockroom_trial' : local && env.PHOTO_PREVIEW === 'true' ? 'stockroom_photos' : 'stockroom'
-  const session = (token: string) => `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${local ? '' : '; Secure'}`
+  const session = (token: string, sameSite = 'Strict') => `${cookieName}=${token}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=31536000${local ? '' : '; Secure'}`
   const cookie = (key: string) => req.headers.get('Cookie')?.split(/;\s*/).find(c => c.startsWith(key + '='))?.slice(key.length + 1)
-  const access = () => db.prepare('SELECT issuer,audience FROM email_login WHERE origin=?').bind(url.origin).first<AccessConfig>()
+  const access = () => db.prepare('SELECT issuer,audience,email FROM email_login JOIN admin_identity USING(origin) WHERE origin=?').bind(url.origin).first<AccessConfig>()
   const hasAccess = async () => !local && url.protocol === 'https:' && !!await access()
+  const token = cookie(cookieName)
+  const enrollment = token && await db.prepare(`SELECT id,name,valid_until, id IN (SELECT id FROM active_admins) AS admin
+    FROM active_devices WHERE secret=?`).bind(await digest(token)).first<{ id: string; name: string; valid_until: number; admin: number }>()
+  const device: Device | undefined = enrollment ? { id: enrollment.id, name: enrollment.name, role: 'member', admin: !!enrollment.admin } : undefined
+  const expected = req.headers.get('X-Stockroom-Device')
+  if (expected && expected !== device?.id) return problem('Enrollment changed. Refresh before continuing.', device ? 412 : 401)
   if (post && path === 'email-start') {
-    if (!await access()) return problem('Passkey and email sign-in are not configured at this address.', 403)
+    if (!await hasAccess()) return problem('Admin sign-in is not configured here.', 403)
     const { name } = z.object({ name: deviceName }).parse(await req.json())
-    return json({}, 200, { 'Set-Cookie': `__Host-stockroom_login=${encodeURIComponent(name)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=900` })
+    const marker = `${device?.id ?? 'new'}:${encodeURIComponent(name)}`
+    const headers = new Headers({ 'Cache-Control': 'no-store' })
+    headers.append('Set-Cookie', `__Host-stockroom_login=${marker}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=900`)
+    // A Strict cookie is omitted on the cross-site return from Access.
+    if (device && token) headers.append('Set-Cookie', session(token, 'Lax'))
+    return Response.json({}, { headers })
   }
   if (req.method === 'GET' && path === 'email') {
-    // Access may skip the chooser. Setup must never consume a pending sign-in.
-    if (url.searchParams.has('setup')) return new Response(null, { status: 303,
-      headers: { 'Cache-Control': 'no-store', Location: '/' } })
-    const config = await access()
-    const assertion = req.headers.get('Cf-Access-Jwt-Assertion')
-    const name = cookie('__Host-stockroom_login')
+    const [target, name] = (cookie('__Host-stockroom_login') ?? '').split(':')
     const headers = new Headers({ 'Cache-Control': 'no-store', Location: '/#email-failed' })
     headers.append('Set-Cookie', '__Host-stockroom_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0')
-    const verified = name && config && assertion && await verifyMember(assertion, config).catch(() => {
-      console.error('Email identity verification unavailable.')
-      return false
-    })
-    if (name && verified) {
-      const token = crypto.randomUUID()
-      await db.prepare("INSERT INTO devices VALUES (?,?,'member',?,NULL)")
-        .bind(crypto.randomUUID(), deviceName.parse(decodeURIComponent(name)), await digest(token)).run()
-      headers.append('Set-Cookie', session(token))
-      headers.set('Location', '/#signed-in')
+    const config = await access()
+    const assertion = req.headers.get('Cf-Access-Jwt-Assertion')
+    if (target === (device?.id ?? 'new') && name && config && assertion && url.protocol === 'https:' &&
+        await verifyAdmin(assertion, config).catch(() => { console.error('Admin verification unavailable.'); return false })) {
+      const id = device?.id ?? crypto.randomUUID()
+      const secret = device && token ? token : crypto.randomUUID()
+      const grant = db.prepare('INSERT OR IGNORE INTO admin_devices SELECT id FROM active_devices WHERE id=?').bind(id)
+      if (device) await grant.run()
+      else await db.batch([
+        db.prepare("INSERT INTO devices VALUES (?,?,'member',?,NULL)").bind(id, deviceName.parse(decodeURIComponent(name)), await digest(secret)),
+        grant,
+      ])
+      if (await db.prepare('SELECT 1 FROM active_admins WHERE id=?').bind(id).first()) {
+        headers.append('Set-Cookie', session(secret))
+        headers.set('Location', '/#signed-in')
+      }
     }
     return new Response(null, { status: 303, headers })
   }
-  const token = cookie(cookieName)
-  const enrollment = token && await db.prepare('SELECT id,name,role,valid_until FROM active_devices WHERE secret=?')
-    .bind(await digest(token)).first<Device & { valid_until: number }>()
-  const device = enrollment && { id: enrollment.id, name: enrollment.name, role: enrollment.role }
-  if (post && (path === 'join/start' || path === 'join')) {
-    const { code, name } = z.object({ code: z.string().max(100), name: deviceName.default('Web browser') }).parse(await req.json())
-    const invalid = () => problem('Use a new invitation from an enrolled member.', 403)
-    if (device) return path === 'join/start' ? json({ joined: true }) : invalid()
-    if (path === 'join/start') {
-      const claim = crypto.randomUUID()
-      if (code || !local) {
-        const result = await db.prepare(`INSERT OR REPLACE INTO join_claims
-          SELECT id,? FROM devices WHERE secret=? AND expires>?`)
-          .bind(await digest(claim), await digest(code), Date.now()).run()
-        if (!result.meta.changes) return invalid()
-      }
-      return json({ joined: false }, 200, { 'Set-Cookie': session(claim) })
-    }
-    if (!token || req.headers.get('X-Stockroom-Snapshot') !== '2')
-      return problem('Close all Stockroom tabs and reopen online before using this invitation. Keep site data intact.', 403)
-    const secret = await digest(token)
-    const result = !code && local
-      ? await db.prepare(`INSERT INTO devices SELECT ?, 'Local owner', 'member', ?, NULL
-          WHERE NOT EXISTS (SELECT 1 FROM devices)`).bind(crypto.randomUUID(), secret).run()
-      : await db.prepare(`UPDATE devices SET secret=?, expires=NULL, name=coalesce(nullif(name,''),?)
-          WHERE secret=? AND expires>? AND id=(SELECT invitation FROM join_claims WHERE claim=?)`)
-          .bind(secret, name, await digest(code), Date.now(), secret).run()
-    if (!result.meta.changes) return invalid()
-    return json({})
+  if (local && post && path === 'bootstrap' && !device) {
+    const secret = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const [insert] = await db.batch([
+      db.prepare(`INSERT INTO devices SELECT ?, 'Local owner', 'member', ?, NULL
+        WHERE NOT EXISTS (SELECT 1 FROM active_devices)`).bind(id, await digest(secret)),
+      db.prepare('INSERT INTO admin_devices SELECT id FROM active_devices WHERE id=?').bind(id),
+    ])
+    if (!insert.meta.changes) return problem('Household already started.', 409)
+    return json({}, 200, { 'Set-Cookie': session(secret) })
   }
-  if (post && path === 'pair/start' && !device) {
-    const { name } = z.object({ name: deviceName }).parse(await req.json())
+  if (post && path === 'pair/start') {
+    if (device) return problem('Already set up.', 409)
     const approval = crypto.randomUUID()
     const claim = crypto.randomUUID()
     const expires = Date.now() + 600_000
     const client = await digest(pairingNetwork(req.headers.get('CF-Connecting-IP') ?? 'unknown'))
     const [, inserted] = await db.batch([
-      db.prepare('DELETE FROM pairing WHERE expires<=?').bind(Date.now()),
+      db.prepare('DELETE FROM pairing WHERE expires<=? OR claim=?').bind(Date.now(), await digest(token ?? '')),
       db.prepare(`INSERT INTO pairing (approval,claim,name,expires,client_hash)
         SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM pairing)<32
           AND (SELECT count(*) FROM pairing WHERE client_hash=?)<4`)
-        .bind(await digest(approval), await digest(claim), name, expires, client, client),
+        .bind(await digest(approval), await digest(claim), '', expires, client, client),
     ])
-    if (!inserted.meta.changes) return problem('Too many pending sign-ins. Try again in ten minutes.', 429)
-    // Activate this cookie only after approval. Losing the final poll response
-    // cannot strand an enrollment whose cookie never reached the browser.
-    return json({ approval, expires }, 200, { 'Set-Cookie': session(claim) })
+    if (!inserted.meta.changes) return problem('Too many pending setups. Retrying shortly.', 429)
+    return json({ approval, lifetime: expires - Date.now() }, 200, { 'Set-Cookie': session(claim) })
   }
-  if (post && (path === 'pair/claim' || path === 'pair/cancel')) {
+  if (post && path === 'pair/claim') {
     const { approval } = z.object({ approval: z.string().uuid() }).parse(await req.json())
     if (!token) return pairUnavailable()
     const key = await digest(token)
     const code = await digest(approval)
-    if (path === 'pair/cancel') {
-      const canceled = await db.prepare('DELETE FROM pairing WHERE claim=? AND approval=?').bind(key, code).run()
-      if (!canceled.meta.changes && await db.prepare('SELECT 1 FROM active_devices WHERE secret=?').bind(key).first())
-        return problem('Sign-in already completed. Reload to see the enrolled device.', 409)
-      return json({})
-    }
     if (device) return problem('Already signed in. Reload this page.', 409)
     const row = await db.prepare('SELECT role FROM pairing WHERE claim=? AND approval=? AND expires>?')
       .bind(key, code, Date.now()).first()
@@ -139,30 +123,27 @@ async function route(req: Request, env: Env) {
     if (!row.role) return json({ joined: false })
     const [insert] = await db.batch([
       db.prepare(`INSERT INTO devices SELECT ?,name,role,claim,NULL FROM pairing
-        WHERE claim=? AND expires>? AND role IS NOT NULL AND approver IN (SELECT id FROM active_devices WHERE role='member')`).bind(crypto.randomUUID(), key, Date.now()),
+        WHERE claim=? AND approval=? AND expires>? AND role='member' AND approver IN (SELECT id FROM active_admins)`).bind(crypto.randomUUID(), key, code, Date.now()),
       db.prepare('DELETE FROM pairing WHERE claim=?').bind(key),
     ])
     if (!insert.meta.changes) return pairUnavailable()
     return json({ joined: true })
   }
   if (!device) {
-    const bootstrap = local && !await db.prepare('SELECT id FROM devices LIMIT 1').first()
-    return json({ error: 'Enrollment required.', bootstrap, email: !!await access() }, 401)
+    const bootstrap = local && !await db.prepare('SELECT id FROM active_devices LIMIT 1').first()
+    return json({ error: 'Enrollment required.', bootstrap, email: await hasAccess() }, 401)
   }
-  const expected = req.headers.get('X-Stockroom-Device')
-  if (expected && expected !== device.id) return problem('Enrollment changed. Refresh before continuing.', 412)
   if (post && path === 'logout') {
     if (!expected) return problem('Refresh before logging out.', 412)
-    const cloudflare = await hasAccess()
     const result = await db.prepare(`DELETE FROM devices WHERE id=? AND (
-      role='display' OR EXISTS (SELECT 1 FROM email_login WHERE origin=?)
-      OR EXISTS (SELECT 1 FROM active_devices WHERE role='member' AND id<>?)
+      NOT EXISTS (SELECT 1 FROM active_admins WHERE id=devices.id) OR EXISTS (SELECT 1 FROM admin_identity WHERE origin=?)
+      OR EXISTS (SELECT 1 FROM active_admins WHERE id<>?)
     )`).bind(device.id, url.origin, device.id).run()
-    if (!result.meta.changes) return problem('Add another full-access browser before logging out. This is the last one and email recovery is not configured.', 409)
+    if (!result.meta.changes) return problem('This is the last admin device and admin sign-in is not configured.', 409)
     const headers = new Headers({ 'Cache-Control': 'no-store' })
     headers.append('Set-Cookie', `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${local ? '' : '; Secure'}`)
     headers.append('Set-Cookie', '__Host-stockroom_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0')
-    return Response.json({ cloudflare }, { headers })
+    return Response.json({}, { headers })
   }
   const outdated = (state: State) => req.headers.get('X-Stockroom-Snapshot') !== '2' &&
     state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
@@ -181,7 +162,7 @@ async function route(req: Request, env: Env) {
     }
     const cloudflare = await hasAccess()
     const until = Date.now() + 31536000000
-    if (enrollment.valid_until < until - 86400000) {
+    if (enrollment && enrollment.valid_until < until - 86400000) {
       const renewed = await db.prepare(`UPDATE device_sessions SET valid_until=?
         WHERE device=? AND valid_until>?`).bind(until, device.id, Date.now()).run()
       if (!renewed.meta.changes) return problem('Enrollment expired. Sign in again.', 401)
@@ -198,7 +179,7 @@ async function route(req: Request, env: Env) {
   }
   if (post && path === 'actions') {
     const cmd = command.parse(await req.json())
-    if (!allowed(device.role, cmd.action) || (!local && cmd.action.type === 'demo')) return problem('Action unavailable.', 403)
+    if (cmd.action.type === 'demo' && (!local || !device.admin)) return problem('Action unavailable.', 403)
     const serialized = JSON.stringify(cmd.action)
     const action = cmd.action.type === 'import' ? JSON.stringify({ type: 'import', digest: await digest(serialized) }) : serialized
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -232,15 +213,7 @@ async function route(req: Request, env: Env) {
     }
     return problem('Busy. Retrying shortly.', 503)
   }
-  if (device.role !== 'member') return problem('Members only.', 403)
-  const member = `EXISTS (SELECT 1 FROM active_devices WHERE id=? AND role='member')`
-  if (post && path === 'pair/approve') {
-    const input = z.object({ approval: z.string().uuid(), role }).parse(await req.json())
-    const result = await db.prepare(`UPDATE pairing SET role=?,approver=? WHERE approval=? AND role IS NULL AND expires>?
-      AND ${member}`)
-      .bind(input.role, device.id, await digest(input.approval), Date.now(), device.id).run()
-    return result.meta.changes ? json({}) : pairUnavailable()
-  }
+  const member = `EXISTS (SELECT 1 FROM active_devices WHERE id=?)`
   if (post && path === 'photos') {
     if (Number(req.headers.get('Content-Length') ?? Infinity) > 512000) return problem('Photo too large.')
     const bytes = new Uint8Array(await req.arrayBuffer())
@@ -254,36 +227,27 @@ async function route(req: Request, env: Env) {
     if (!insert.meta.changes && !active.results.length) return problem('Enrollment expired. Sign in again.', 401)
     return json({ id })
   }
-  if (!post && path === 'devices') return json((await db.prepare(`SELECT id,name,role,expires FROM active_devices
-    UNION ALL SELECT id,name,role,expires FROM devices WHERE expires>?`).bind(Date.now()).all()).results)
-  if (post && path === 'invite') {
-    const { name, role, replace } = z.object({
-      name: deviceName.optional(), role: z.enum(['member', 'display']), replace: z.string().uuid().optional(),
-    }).parse(await req.json())
-    const code = crypto.randomUUID()
-    const id = replace ?? crypto.randomUUID()
-    const expires = Date.now() + 900_000
-    const secret = await digest(code)
-    const issue = replace
-      ? db.prepare(`UPDATE devices SET role=?,secret=?,expires=? WHERE id=? AND expires>? AND ${member}`)
-          .bind(role, secret, expires, id, Date.now(), device.id)
-      : db.prepare(`INSERT INTO devices SELECT ?,?,?,?,? WHERE ${member}`).bind(id, name ?? '', role, secret, expires, device.id)
-    const [result] = await db.batch([issue, db.prepare(`INSERT OR REPLACE INTO invitation_issuers
-      SELECT id,? FROM devices WHERE id=? AND secret=? AND expires IS NOT NULL`).bind(device.id, id, secret)])
-    if (!result.meta.changes) return problem('Invitation already used, revoked or expired. Check the device list.', 409)
-    return json({ id, code, expires })
+  if (!device.admin) return problem('Admin sign-in required.', 403)
+  const admin = `EXISTS (SELECT 1 FROM active_admins WHERE id=?)`
+  if (!post && path === 'devices') return json((await db.prepare(`SELECT id,name,id IN (SELECT id FROM active_admins) AS admin
+    FROM active_devices WHERE ${admin} ORDER BY name`).bind(device.id).all()).results)
+  if (post && path === 'pair/approve') {
+    const { approval, name } = z.object({ approval: z.string().uuid(), name: deviceName }).parse(await req.json())
+    const result = await db.prepare(`UPDATE pairing SET name=?,role='member',approver=?
+      WHERE approval=? AND role IS NULL AND expires>? AND ${admin}`)
+      .bind(name, device.id, await digest(approval), Date.now(), device.id).run()
+    return result.meta.changes ? json({}) : pairUnavailable()
   }
   if (post && path === 'rename') {
     const { id, name } = z.object({ id: z.string().uuid(), name: deviceName }).parse(await req.json())
-    const result = await db.prepare(`UPDATE devices SET name=? WHERE id=? AND expires IS NULL AND ${member}`).bind(name, id, device.id).run()
+    const result = await db.prepare(`UPDATE devices SET name=? WHERE id=? AND expires IS NULL AND ${admin}`).bind(name, id, device.id).run()
     if (!result.meta.changes) return problem('Device no longer enrolled.', 409)
     return json({})
   }
   if (post && path === 'revoke') {
-    const { id, pending } = z.object({ id: z.string().uuid(), pending: z.boolean().optional() }).parse(await req.json())
+    const { id } = z.object({ id: z.string().uuid() }).parse(await req.json())
     if (id === device.id) return problem('Cannot revoke this browser.')
-    const result = await db.prepare(`DELETE FROM devices WHERE id=? AND (?=0 OR expires IS NOT NULL) AND ${member}`).bind(id, pending ? 1 : 0, device.id).run()
-    if (pending && !result.meta.changes) return problem('Invitation no longer pending. Check the device list.', 409)
+    const result = await db.prepare(`DELETE FROM devices WHERE id=? AND ${admin}`).bind(id, device.id).run()
     if (!result.meta.changes) return problem('Enrollment changed. Refresh the device list.', 409)
     return json({})
   }

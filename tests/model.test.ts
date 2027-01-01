@@ -4,7 +4,7 @@ import { accuracy, apply, command, empty, plan, type Action, type Device, type S
 import { tracked } from '../src/catalog'
 
 const member: Device = { name: 'Member', id: crypto.randomUUID(), role: 'member' }
-const display: Device = { name: 'Display', id: crypto.randomUUID(), role: 'display' }
+const otherDevice: Device = { name: 'Display', id: crypto.randomUUID(), role: 'member' }
 function run(s: State, action: Action, device = member) {
   return apply(s, command.parse({ id: crypto.randomUUID(), action }), device, Date.now())
 }
@@ -12,7 +12,7 @@ function setup() {
   const base = run(empty(), { type: 'demo' })
   const i = base.items[0]
   const request = { type: 'request', item: i.id, amount: 2, note: '' } as const
-  const s = run(base, request, display)
+  const s = run(base, request, otherDevice)
   const take = { type: 'take', item: i.id, counted: i.counted, request: s.requests[0].id, amount: 2 } as const
   return { base, s, i, request, take }
 }
@@ -24,7 +24,6 @@ test('catalog import protects existing work, matches stable IDs, and never creat
   const rows = items.map((i, j) => ({ costco: i.costco, name: `Product ${j}`, placeholderVersion: j === 4 ? undefined : i.version, catalogOnly: j === 6 }))
   const batch: Action = { type: 'import', revision: 1, rows: [...rows,
     { costco: '', sourceId: 'test:jar', name: 'Jar', shelf: 'Top shelf' }, { costco: '009', name: 'Jar', receipts: 3 }] }
-  assert.throws(() => run(start, batch, display), /display/)
   assert.throws(() => run(start, { ...batch, rows: [...rows, rows[0]] }), /Ambiguous/)
   const imported = run(start, batch)
   assert.deepEqual(imported.items.filter(tracked).map(x => x.name), items.slice(0, 5).map(x => x.name))
@@ -35,7 +34,6 @@ test('catalog import protects existing work, matches stable IDs, and never creat
   assert.ok(imported.items.slice(5).every(i => i.stock === null))
   const i = imported.items[7]
   const review = { type: 'review', item: i.id, previous: i.version, decision: 'tracked' } as const
-  assert.throws(() => run(imported, review, display), /display/)
   const decided = run(imported, review)
   assert.ok(tracked(decided.items[7]))
   assert.equal(accuracy(decided.items[7]), 'unknown')
@@ -135,9 +133,8 @@ test('archive preserves counts, protects open work and rejects stale offline act
   const purchase: Action = { type: 'buy', lines: [{ item: i.id, extra: null, store: 'Club Market', packs: 1, size: 12 }] }
   assert.throws(() => run(s, archive), /Resolve open/)
   assert.throws(() => run(run(base, purchase), archive), /put away/)
-  assert.throws(() => run(base, archive, display), /display/)
   const hidden = run(base, archive)
-  assert.throws(() => run(hidden, request, display), /Restore/)
+  assert.throws(() => run(hidden, request, otherDevice), /Restore/)
   assert.throws(() => run(hidden, purchase), /Restore/)
   assert.throws(() => run(hidden, take), /Restore/)
   assert.throws(() => run(hidden, archive), /changed/)
@@ -225,7 +222,7 @@ test('alternate store, partial purchase, direct fulfillment and other upstairs u
 })
 test('old take survives cancellation but never fulfills a replacement; stale count and overdraw require review', () => {
   const { s, i, take, request } = setup()
-  const canceled = run(s, { type: 'edit', request: take.request, previous: take.request, amount: 0, note: '' }, display)
+  const canceled = run(s, { type: 'edit', request: take.request, previous: take.request, amount: 0, note: '' }, otherDevice)
   const replacement = run(canceled, request)
   const taken = run(replacement, take)
   assert.equal(taken.items[0].stock, 2)
@@ -246,24 +243,23 @@ test('unknown and unsure are not zero; confirmed zero retains demand', () => {
   assert.equal(plan(zero, zero.items[0]).reserve, -2)
   assert.equal(plan(zero, zero.items[0]).packs, 2)
 })
-test('display may reverse its own requests only; recount prevents stale undo', () => {
+test('a device may reverse its own requests only; recount prevents stale undo', () => {
   const { s, take, i } = setup()
-  assert.throws(() => run(s, take, display), /only manage requests/)
-  assert.equal(run(s, { type: 'undo', event: take.request }, display).requests.length, 0)
+  assert.equal(run(s, { type: 'undo', event: take.request }, otherDevice).requests.length, 0)
   const taken = run(s, take)
   const undo = { type: 'undo', event: taken.items[0].version } as const
-  assert.throws(() => run(taken, undo, display))
+  assert.throws(() => run(taken, undo, otherDevice))
   assert.equal(run(taken, undo).items[0].stock, 4)
   const counted = run(taken, { type: 'count', item: i.id, previous: taken.items[0].version, amount: 9 })
   assert.throws(() => run(counted, undo), /supersedes/)
 })
-test('clearing a confirmed list only cancels requests and can be undone on the display', () => {
+test('clearing a confirmed list only cancels requests and can be undone on the other device', () => {
   const { s } = setup()
   const list = run(s, { type: 'request', item: s.items[1].id, note: 'For dinner', amount: 1 })
-  const cleared = run(list, { type: 'clear', requests: list.requests }, display)
+  const cleared = run(list, { type: 'clear', requests: list.requests }, otherDevice)
   assert.deepEqual(cleared.requests, [])
   assert.deepEqual(cleared.items, list.items)
-  const restored = run(cleared, { type: 'undo', event: cleared.undo.at(-1)!.event }, display)
+  const restored = run(cleared, { type: 'undo', event: cleared.undo.at(-1)!.event }, otherDevice)
   assert.deepEqual(restored.requests, list.requests)
 })
 test('clear rejects a stale confirmation after a new request, edit or partial pickup', () => {

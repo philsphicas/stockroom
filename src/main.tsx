@@ -4,21 +4,14 @@ import { Check, Minus, Pencil, Plus, RefreshCw, Search, Settings, ShoppingBasket
 import { available, categories, exact, plan, requestFor, substitutes, type Action, type Command, type Item, type Need, type State } from './model'
 import { tracked } from './catalog'
 import { Catalog } from './catalog-grid'
-import { preview, privatePreview, refreshAccess, useSync } from './sync'
+import { api, preview, privatePreview, useSync } from './sync'
 import { Access, ItemForm } from './manage'
-import { Approve, joinHousehold, readApproval, SignIn } from './signin'
+import { AdminSignIn, Approve, readApproval, Setup } from './signin'
 import { Observation, observation, packaging } from './counting'
 import { guardUntracking, PutAway, Shopping } from './shopping'
 import { date, Dialog, matches, NumberField, Picture, pickup, stock, units, value } from './ui'
 import './style.css'
 
-function readInvite() {
-  if (privatePreview) return ''
-  if (!location.hash.startsWith('#join=')) return ''
-  const code = location.hash.slice(6)
-  history.replaceState(null, '', location.pathname)
-  return code
-}
 function browserName() {
   const ua = navigator.userAgent
   const platform = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad'
@@ -87,43 +80,23 @@ function receipt(s: State, cmd: Command) {
     ? ` ${units(i, remaining.amount)} still requested.` : ' Request fulfilled.'
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
-function PasskeySetup({ stage, close, blocked }: {
-  stage: 'start' | 'ready'; close: () => void; blocked: string
-}) {
-  return <Dialog title="Set up a passkey" close={close}>
-    {stage === 'start' && <p>To show the sign-in choices, we’ll log you out of all Cloudflare Access apps. This browser stays signed in to Stockroom.</p>}
-    <p className="passkey-help">Before entering your email, choose <strong>Sign in with a passkey</strong>, then <strong>Don’t have a passkey? Set one up</strong>. Follow Cloudflare’s prompts and return to Stockroom.</p>
-    {blocked ? <p role="alert">{blocked}</p> : stage === 'ready' ?
-      <button type="button" className="primary" onClick={() => location.assign('/api/email?setup=1')}>Open Cloudflare</button> :
-      <button type="button" className="primary" onClick={() => refreshAccess(true)}>Refresh Cloudflare sign-in</button>}
-    <button type="button" onClick={close}>Cancel</button>
-  </Dialog>
-}
 function App() {
   const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot, logout } = useSync()
   const [small, setSmall] = useState(compact.matches)
-  const [invitation, setInvitation] = useState(readInvite)
-  const [emailFailed] = useState(location.hash === '#email-failed')
+  const [emailFailed, setEmailFailed] = useState(location.hash === '#email-failed')
   const [approval, setApproval] = useState(readApproval)
   function cancelApproval() {
     sessionStorage.removeItem('approval')
     setApproval('')
   }
   useEffect(() => {
-    if (snapshot && !preview) sessionStorage.removeItem('pair')
+    if (snapshot && !preview) localStorage.removeItem('pair')
   }, [snapshot?.device.id])
   const [sheet, setSheet] = useState(location.hash)
   const [shopQuery, searchShop] = useState('')
   const [query, search] = useState('')
   const [view, setView] = useState('Stockroom')
   const [modal, open] = useState<Modal>()
-  const [setup, setSetup] = useState<'start' | 'ready' | null>(() =>
-    new URLSearchParams(location.search).get('passkey') === 'ready' ? 'ready' : null)
-  useEffect(() => {
-    if (preview) return
-    const params = new URLSearchParams(location.search)
-    if (params.get('access') === 'logout' || params.has('passkey')) history.replaceState(null, '', '/')
-  }, [])
   const [filter, setFilter] = useState('All items')
   const bar = useRef<HTMLInputElement>(null)
   const taking = useRef(new Set<string>())
@@ -135,7 +108,6 @@ function App() {
   }
   useEffect(() => {
     const change = () => {
-      if (location.hash.startsWith('#join=')) setInvitation(readInvite())
       if (location.hash.startsWith('#approve=')) setApproval(readApproval())
       setSheet(location.hash)
     }
@@ -157,27 +129,23 @@ function App() {
   }, [])
   const report = (e: unknown) => setError(e instanceof Error ? e.message : String(e))
   const alert = error && <div role="alert" className="row">{error}<button onClick={() => setError('')}>Dismiss</button></div>
-  if (!preview && approval && snapshot && join === undefined) return <main className="welcome">
-    <Warehouse size={44} /><h1>Stockroom</h1>{alert}
-    {snapshot.device.role === 'member' ? <Approve key={`${approval}:${snapshot.device.id}`} device={snapshot.device.id} approval={approval} close={cancelApproval} /> :
-      <><p>Scan with a full member’s browser. This device can only make requests.</p><button onClick={cancelApproval}>Back</button></>}
-  </main>
-  if (!snapshot || join !== undefined) return <main className="welcome">
-    <Warehouse size={44} /><h1>Stockroom</h1>{alert}
-    {emailFailed && <p role="alert">Stockroom couldn’t verify your sign-in. Try again with a passkey or email PIN.</p>}
-    {join === undefined ? <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button> :
-      join ? <><p>Set up your first local browser. You can add fictional items or start with empty shelves.</p>
-        <button className="primary" onClick={() => joinHousehold('').then(() => location.reload()).catch(report)}>Start local household</button></> :
-      <SignIn name={browserName()} email={email} approval={approval} invitation={invitation}
-        cancel={cancelApproval} report={report} />}
-    {join === false && <small>Private tabs can lose access and unsynced changes. Use a regular tab or open Stockroom from your Home Screen.</small>}
+  if (!snapshot || join !== undefined || (!preview && approval)) return <main className="welcome">
+    <div className="brand"><Warehouse size={28} />Stockroom</div>{alert}
+    {emailFailed && <p role="alert">Stockroom couldn’t verify admin sign-in. Try again.</p>}
+    {!snapshot && join === undefined ? <button onClick={sync}>{online ? 'Connecting…' : 'Offline · retry connection'}</button> :
+      join ? <button className="primary" onClick={() => api('bootstrap', {}).then(() => location.reload()).catch(report)}>Start local household</button> :
+      approval ? snapshot?.device.admin ? <Approve key={`${approval}:${snapshot.device.id}`} device={snapshot.device.id} approval={approval} close={cancelApproval} /> :
+        <><h1>Approve a device</h1>
+          {snapshot?.cloudflare || email ? <AdminSignIn name={browserName()} approval={approval} device={snapshot?.device.id} /> :
+            <p>Scan the code with your admin device.</p>}
+          <button onClick={cancelApproval}>Cancel</button></> :
+        <Setup name={browserName()} email={email} />}
   </main>
   const { device, state } = snapshot
   const archived = state.items.filter(i => i.archived)
   const s = { ...state, items: state.items.filter(tracked) }
-  const display = device.role === 'display'
-  const shelves = display || view === 'Stockroom'
-  const shopping = !display && sheet === '#shopping'
+  const shelves = view === 'Stockroom'
+  const shopping = sheet === '#shopping'
   const showRequests = small && sheet === '#bring'
   const overlay = shopping || showRequests
   const action = (a: Action) => {
@@ -195,7 +163,7 @@ function App() {
   const items = (shelves ? s : state).items.filter(i => matches(i, query))
   const waiting = (i?: Item) => i && !available(i)
   const takeAmount = (i: Item, amount: number) => exact(i) ? Math.min(amount, i.stock!) : amount
-  const putAway = !display && <PutAway s={s} send={send} report={report} />
+  const putAway = <PutAway s={s} send={send} report={report} />
   const clear = <button className="clear" disabled={!s.requests.length}
     onClick={() => open({ kind: 'clear', requests: s.requests })}>Clear requests</button>
   function requests() {
@@ -225,20 +193,20 @@ function App() {
                 <button aria-label={`Edit ${i?.name ?? r.note} request`} onClick={() => open({ kind: 'request', i, r })}>{i ? pickup(i,r.amount) : 'Edit'}</button>
                 {i && <button aria-label={`Request more ${i.name}`} onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: r.amount + i.usual, note: r.note })}><Plus size={16} /></button>}
               </div>
-              {!display && (i ? unavailable ? <button onClick={() => open({ kind: 'count', i })}>Set count</button> :
+              {i ? unavailable ? <button onClick={() => open({ kind: 'count', i })}>Set count</button> :
                 <button className="solid" onClick={async () => {
                   if (taking.current.has(r.id)) return
                   taking.current.add(r.id)
                   try { await action({ type: 'take', amount: takeAmount(i, r.amount), item: i.id, request: r.id, counted: i.counted, unitRevision: i.unitRevision }) }
                   finally { taking.current.delete(r.id) }
                 }}>I took {pickup(i, takeAmount(i, r.amount))}</button>
-                : <button className="solid" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Done</button>)}
+                : <button className="solid" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Done</button>}
             </div>
-            {!display && i && !unavailable && <small className="effect">
+            {i && !unavailable && <small className="effect">
               {exact(i) ? `Deducts ${takeAmount(i, r.amount)} from stock and ${i.stock! >= r.amount ? 'fulfills this request.' : `leaves ${units(i, r.amount - i.stock!)} requested.`}` :
                 'Record only what you took. Remaining stock may need a count.'}
             </small>}
-            {!display && i && <div className="bar">
+            {i && <div className="bar">
               {!unavailable && <button className="plain text" onClick={() => open({ kind: 'take', r, i })}>Quantity</button>}
               {substitutes(s, i).some(x => x !== i && available(x)) &&
                 <button className="plain text" onClick={() => open({ kind: 'take', r, i })}>Use substitute</button>}
@@ -248,7 +216,7 @@ function App() {
         </section>
       })}
       {!!rows.length && <div className="bar foot"><span>{rows.length} requested</span>{clear}</div>}
-      {!display && <div className="pad">
+      <div className="pad">
         <h3>Verify on this trip</h3>
         {[...s.items].sort((a,b) => Number(b.check) - Number(a.check) || (a.verified ?? 0) - (b.verified ?? 0)).slice(0, 2).map(i =>
           <div className="line" key={i.id}><span className="grow">{i.name}<small>{i.verified ? `Counted ${date(i.verified)}` : 'Never counted'}</small></span><button onClick={() => open({ kind: 'count', i })}>Count</button></div>)}
@@ -256,7 +224,7 @@ function App() {
           {s.items.filter(i => !requestFor(s, i) && !waiting(i)).map(i => <div className="line" key={i.id}>
             <span className="grow">{i.name} · {stock(i)}</span><button onClick={() => open({ kind: 'take', i })}>Take</button>
           </div>)}</details>
-      </div>}
+      </div>
     </>
   }
   const i = modal?.i, r = modal?.r
@@ -274,6 +242,8 @@ function App() {
     <button aria-label="Undo" disabled={!undo} onClick={() => undo && action({ type: 'undo', event: undo.event })}><Undo2 size={18} /><span className="wide">Undo</span></button>
   </div>
   const notices = <>
+      {emailFailed && <div role="alert">Admin sign-in failed. Try again from Household access.
+        <button onClick={() => setEmailFailed(false)}>Dismiss</button></div>}
       {!online && <p className="notice">Offline. You can’t see new purchases or changes from others until you reconnect.</p>}
       {alert}
       {queue.filter(q => q.error).map(q => <div className="row notice" key={q.key}>
@@ -298,41 +268,44 @@ function App() {
       onClick={() => { search(''); bar.current?.focus({ preventScroll: true }) }}><X size={18} /></button>}
   </div>
   const shopCount = s.items.filter(i => plan(s,i).packs > 0).length + s.extras.length
-  return <div className={display ? 'display' : ''}>
+  return <div>
     <header><div className="wrap bar">
       <div className="brand"><svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="round"><path d="M6 22V9h12v13m-6-13V5h8v4m4 12V8h9l3 13m-6-13V4m6 17 3-9h5l-2 10M3 21h42v7l-3 1-2 13H8L6 29l-3-1z" fill="#fff8db"/><path d="M3 28h42M15 33v4m9-4v4m9-4v4"/></svg>Stockroom</div>
       <div className="row">
         {small && <button aria-haspopup="dialog" onClick={() => show('#bring')}>Requests {s.requests.length}</button>}
-        {!display && <button className="solid" aria-label="Shopping" aria-haspopup="dialog" onClick={() => show('#shopping')}>
-          <ShoppingBasket className="wide" size={21} /><span>Shop<span className="wide">ping list</span></span><span className="badge">{shopCount}</span></button>}
+        <button className="solid" aria-label="Shopping" aria-haspopup="dialog" onClick={() => show('#shopping')}>
+          <ShoppingBasket className="wide" size={21} /><span>Shop<span className="wide">ping list</span></span><span className="badge">{shopCount}</span></button>
       </div>
     </div>{privatePreview && <div className="wrap preview-label">Private preview · Changes stay here</div>}</header>
     <main className={`wrap layout${shelves ? '' : ' browse'}`}>
       <section>
       {!overlay && notices}
-      {small && !display && !!s.purchases.length && <button className="notice" onClick={() => show('#bring')}>Bought, not put away ({s.purchases.length})</button>}
-          {!display && <div role="group" aria-label="Inventory views" className="views">
+      {small && !!s.purchases.length && <button className="notice" onClick={() => show('#bring')}>Bought, not put away ({s.purchases.length})</button>}
+          <div role="group" aria-label="Inventory views" className="views">
             {['Stockroom', 'Catalog'].map(name => <button key={name} aria-pressed={view === name} onClick={() => {
               setView(name); setFilter('All items'); window.scrollTo(0, 0)
             }}>{name}</button>)}
-          </div>}
+          </div>
           <div className="bar tools">
             <h1>{shelves ? 'On the shelves' : view}</h1>{searchBox}
             <div className="row manage-tools">
-            {!display && <button aria-label="Add item" onClick={() => open({ kind: 'item' })}>+ Add item</button>}
-            {!display && !preview && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
-            {display && <button onClick={() => open({ kind: 'logout', device: device.id })}>Log out</button>}
+            <button aria-label="Add item" onClick={() => open({ kind: 'item' })}>+ Add item</button>
+            {!preview && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
             </div>
           </div>
           <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
-            {!display && !!archived.length && <button onClick={() => open({ kind: 'archived' })}>Archived ({archived.length})</button>}
+            {!!archived.length && <button onClick={() => open({ kind: 'archived' })}>Archived ({archived.length})</button>}
           </div>
-          {!state.items.length && !display && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
+          {device.admin && !state.items.length && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
             <p>Add your first item or explore a fictional household with 30 sample items.</p>
             <button onClick={() => action({ type: 'demo', withRequests: true })}>Load sample items</button></section>}
           {!shelves ? <Catalog key={device.id} device={device.id} s={state} items={shown} edit={i => open({ kind: 'item', i })}
             send={send} revision={snapshot.revision} refresh={sync} blocked={!online || !!queue.length} /> : <>
-          {!shown.length && !!state.items.length && <p>No matching items. {!display && 'Try searching Catalog.'}</p>}
+          {!s.items.length && !!state.items.length ? <div className="empty">
+            <h3>No products tracked yet</h3>
+            <p>Choose Track on a product in Catalog to add it here.</p>
+            <button className="primary" onClick={() => { setView('Catalog'); setFilter('All items') }}>Browse catalog</button>
+          </div> : !shown.length && !!state.items.length && <p>No matching items. Try searching Catalog.</p>}
           <div className="grid" id="grid">{shown.map(i => {
             const r = requestFor(s, i)
             return <article className={'tile' + (r ? ' selected' : '')} key={i.id}>
@@ -356,7 +329,7 @@ function App() {
                   </span>
                 </span>
               </button>
-              {!display && <button className="plain edit" aria-label={`Edit ${i.name}`} onClick={() => open({ kind: 'item', i })}><Pencil size={18} /></button>}
+              <button className="plain edit" aria-label={`Edit ${i.name}`} onClick={() => open({ kind: 'item', i })}><Pencil size={18} /></button>
             </article>
           })}</div></>}
       </section>
@@ -400,20 +373,14 @@ function App() {
       </div>)}
     </Dialog>}
     {modal?.kind === 'item' && <ItemForm s={state} send={send} close={close} i={i} pending={!!queue.length} count={() => open({ kind: 'count', i })} />}
-    {modal?.kind === 'access' && !display && <Access key={device.id} s={state} device={device} close={close}
-      setup={snapshot.cloudflare ? () => { close(); setSetup('start') } : undefined}
+    {modal?.kind === 'access' && <Access key={device.id} s={state} device={device} close={close}
+      cloudflare={snapshot.cloudflare}
       logout={() => open({ kind: 'logout', device: device.id })} />}
-    {setup && !display && !preview && snapshot.cloudflare && <PasskeySetup stage={setup} close={() => {
-      history.replaceState(null, '', '/')
-      setSetup(null)
-    }} blocked={!online ? 'Reconnect to set up a passkey.' : queue.some(row => row.device === device.id) ?
-      'Sync or resolve pending changes before setting up a passkey.' : ''} />}
-    {modal?.kind === 'logout' && modal.device === device.id && <Dialog title="Log out of this browser?" close={close} submit={logout}>
-      <p>All Stockroom tabs in this browser will log out. Other Stockroom devices stay connected.
-        {snapshot.cloudflare && ' You’ll also log out of all Cloudflare Access apps.'}</p>
-      {queue.some(row => row.device === device.id) ? <p role="alert">Sync or resolve pending changes before logging out.</p> :
-        !online ? <p role="alert">Reconnect to log out of this browser.</p> :
-          <button className="primary">Log out</button>}
+    {modal?.kind === 'logout' && modal.device === device.id && <Dialog title="Remove this device?" close={close} submit={logout}>
+      <p>All Stockroom tabs in this browser will disconnect. You’ll need to set up this device again.</p>
+      {queue.some(row => row.device === device.id) ? <p role="alert">Sync or resolve pending changes first.</p> :
+        !online ? <p role="alert">Reconnect to remove this device.</p> :
+          <button className="primary">Remove this device</button>}
       <button type="button" onClick={close}>Cancel</button>
     </Dialog>}
     {modal?.kind === 'request' && r && <Dialog title={i?.name ?? 'Edit request'} close={close} submit={data =>

@@ -17,27 +17,17 @@ For a separate populated layout trial, run `npm run trial` and open [http://127.
 
 The command builds the React app, applies local D1 migrations and runs the Worker and assets with Wrangler on loopback. Private JPEGs are stored separately in D1. A local R2 binding lets older previews read existing photos. No cloud account is needed. Data persists in the ignored `.wrangler/` directory. Restart the command after frontend changes. Close other Stockroom tabs and reopen to activate a new offline build.
 
-### Add another browser
+If upgrading an existing loopback demo, run `npx wrangler d1 execute stockroom --local --command "SELECT id,name FROM active_devices"` after migration. Choose your own browser and run `npx wrangler d1 execute stockroom --local --command "INSERT OR IGNORE INTO admin_devices SELECT id FROM active_devices WHERE id='YOUR-LOCAL-ID'"`. For the trial add `--persist-to .wrangler/trial` to both commands. Never use this shortcut remotely.
 
-**Full access:** Choose **Sign in with passkey or email** when Cloudflare Access is configured. Use a saved passkey or an email PIN. To create a passkey, choose **Sign in with a passkey → Don't have a passkey? Set one up** on the Access page and follow the prompts. Existing Stockroom enrollments keep working.
+### Set up a device
 
-Already signed in? Choose **Household access → Set up a passkey → Refresh Cloudflare sign-in**. This signs you out of all Cloudflare Access applications but keeps this Stockroom browser enrolled. Choose **Open Cloudflare**, then the passkey setup option **before entering your email**. You can also choose **Manage passkeys** on the login page. Cloudflare manages the keys. Stockroom returns directly to inventory without adding a device or confirming whether you saved a passkey. If Cloudflare skips the chooser, start again from **Household access → Set up a passkey**.
+On the administrator’s phone, open Stockroom in the browser that opens camera links and choose **Admin sign-in**. Cloudflare verifies the administrator. On an already connected browser, use **Household access → Admin sign-in**. Use this only on an administrator’s own device.
 
-On a trusted personal browser, the system passkey prompt may offer to use a nearby phone. Choose that option, scan the browser's QR code with the phone holding the passkey and confirm on the phone. Keep Bluetooth on and the devices nearby. This requires browser and operating system support and gives the **browser full access**, even if the passkey stays on the phone.
+Open Stockroom on the device you want to connect. On iPhone, add it to the Home Screen first and launch it from there. Scan its QR with the administrator’s phone camera. If prompted, sign in as admin to return to the approval. Compare the six characters, enter a device name and tap **Approve**. Stockroom opens automatically on the new device. Codes refresh after ten minutes; rescan if the code changes.
 
-**Requests-only displays or unsupported browsers:** Choose **Show Stockroom approval QR code** instead. This is a Stockroom link, not a passkey prompt. Scan it with a full member's phone, sign in there if needed, and compare the two six-character codes. Approve **Requests only** for a shared HomeView or **Full access** for a trusted member. The new device signs in automatically. The QR expires in ten minutes. Never approve a QR sent to you or shown on an unfamiliar screen.
+All devices have the same inventory, request and shopping controls. Only admins can approve, rename or remove other devices. Use **Household access → Remove this device** to disconnect the current browser, including its other tabs. Sync pending changes first. This does not sign you out of Cloudflare.
 
-Up to four sign-ins can wait for approval from one public IPv4 address or IPv6 /64, with 32 pending overall. If you reach the limit, cancel an unused code or wait ten minutes. Pending records store a hash of the network address, not the address itself.
-
-**Invitation:** On an enrolled member's browser, open **Household access → Add device** (gear beside Add item). The QR defaults to **Full access**, including stock, shopping and device management. For a shared display, select **Requests only** before scanning. Changing permissions replaces the previous code. Request-only displays have larger tiles and request controls; the Worker rejects stock, shopping and administrative changes. Scan with iPhone Camera, tap the link and choose **Join household** within 15 minutes, or open **Have an invitation code?** and enter it manually. The QR is generated locally. Keep it private. Each code works once. Devices are named automatically; use **Rename** or **Revoke** in Household access.
-
-Private browsing can lose enrollment and unsynced changes. On iPhone, open the site in a regular Safari tab, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and sign in from the icon. Without email recovery, keep at least one full-access browser enrolled.
-
-### Log out
-
-Choose **Household access → Log out**, or **Log out** beside search on a requests-only display. Connect and sync pending changes first. Logging out ends Stockroom access for this browser, including its other tabs, and cancels its unused invitations. Other Stockroom browsers remain enrolled. On a configured HTTPS origin, Stockroom then [logs you out of all Cloudflare Access applications](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/#log-out-as-a-user) and returns to the signed-out screen. You can sign in again immediately. Without email recovery, enroll another full member before logging out of the last full-access browser.
-
-The loopback preview cannot be opened from another physical device. A real phone or pinned display needs a shared HTTPS origin. This repository has a local-only database placeholder, no production bootstrap and no deployment configuration for a real household. Do not expose the local preview or enable `LOCAL_DEMO` on a public service.
+The loopback demo works in separate browser profiles on one computer. A real phone or kitchen screen needs a shared HTTPS origin. Do not expose the local server or enable `LOCAL_DEMO` on a public service.
 
 ## Try a trip
 
@@ -46,7 +36,7 @@ The loopback preview cannot be opened from another physical device. A real phone
 3. Open **Shopping** from the header. Close it to return to the same place in the grid. With four rolls, two requested, a reorder point of three and a target of twelve, the projected reserve is two both before and after retrieval, so the preferred store suggests one twelve-pack.
 4. Add it to the cart. Only **Confirm checkout** records a purchase. The reserve becomes fourteen, but only two rolls are on the shelf. **Put all away** raises stock to fourteen. Alternatively, split a purchase between requests, other home use and the shelf. Only the shelf portion increases stock.
 
-To start over without recording a pickup, choose **Cancel** beside one request or **Clear requests** and confirm. Both members and displays can do this. Clearing affects only open requests, never counts or purchases. If another browser changes the list before the clear syncs, nothing is cleared and you can review the updated list. Tap the pending count to inspect unsent actions.
+To start over without recording a pickup, choose **Cancel** beside one request or **Clear requests** and confirm. Clearing affects only open requests, never counts or purchases. If another browser changes the list before the clear syncs, nothing is cleared and you can review the updated list. Tap the pending count to inspect unsent actions.
 
 Projected reserve is physical units minus requests plus unallocated purchases. At or below the reorder point, suggestions round up to whole packs to reach the target. Alternate stores share the same stock. Partial top-ups above the reorder point are optional for the current shopping session. The cart is local to the browser; confirmed purchases are shared. Unknown or uncertain counts require verification rather than an automatic order.
 
@@ -54,7 +44,7 @@ Projected reserve is physical units minus requests plus unallocated purchases. A
 
 **Stockroom** shows tracked products, including empty shelves. **Catalog** lists all products alphabetically, including archived ones. Browse by category or search, then tap **Track** to add a product to Stockroom without leaving the list. Tracking does not record a count or assume you have the product.
 
-Choose **Untrack** in Catalog to keep the product’s count and settings but stop suggestions. Resolve requests, remove the product from the cart and put away purchases first. Requests-only displays see tracked products and cannot change tracking.
+Choose **Untrack** in Catalog to keep the product’s count and settings but stop suggestions. Resolve requests, remove the product from the cart and put away purchases first.
 
 **Count type** accepts exact counts, minimums, estimates, plenty, low, in stock, out or unknown. A pickup reduces a numeric estimate or minimum without making it exact. When the estimate or minimum is exhausted, or only a qualitative status was known, the remainder is unknown, not zero. Putting away a purchase with no numeric starting count establishes a minimum. **I'm not sure** flags an existing observation for verification rather than replacing it.
 
@@ -80,9 +70,9 @@ Wait for **Saved offline** and **0 pending** before disconnecting. The service w
 
 Each action has a stable ID. D1 records the event and updates the household snapshot in one conditional SQLite statement. Retries return current state without applying the action twice. An offline retrieval still deducts units after cancellation but never closes a replacement request. Newer counts or insufficient stock leave a visible conflict. Review the original action, reconcile the physical count and any remaining request, then dismiss it. Do not clear browser data while changes are pending.
 
-If your enrollment expires but browser storage survives, pair again with full access. Changes from the old enrollment appear under **Review conflict** and are not replayed automatically. Check the current inventory and re-enter only missing work before dismissing them.
+If your enrollment expires but browser storage survives, pair again. Changes from the old enrollment appear under **Review conflict** and are not replayed automatically. Check the current inventory and re-enter only missing work before dismissing them.
 
-**Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, invitations and local Wrangler state private. D1 retains the event history; the shared snapshot keeps up to 25 reversible changes within a 400 KB undo budget. Large changes can shorten that history. Checkout and bulk put-away handle up to 200 lines per batch. Superseded photos are not automatically removed.
+**Household access → Export inventory & photos** downloads a ZIP of the current lists, settings and attached JPEGs. It is not a database backup or automatic restore. Keep exports, browser data, QR codes and local Wrangler state private. D1 retains the event history; the shared snapshot keeps up to 25 reversible changes within a 400 KB undo budget. Large changes can shorten that history. Checkout and bulk put-away handle up to 200 lines per batch. Superseded photos are not automatically removed.
 
 ## Private catalog import
 
@@ -96,21 +86,19 @@ New products start in Catalog only. To identify an untouched legacy placeholder,
 
 Use a dedicated Worker and a new D1 database. Keep their configuration in ignored `.wrangler/production.json`, not the local `wrangler.jsonc`. Set `main` to `../worker.ts`, `assets.directory` to `../dist`, `assets.run_worker_first` to `["/api/*"]`, and use the local compatibility date. Bind the new database as `DB` with `migrations_dir` set to `../migrations`. Omit R2 and all local flags. Build with `npm run build`, apply `npx wrangler d1 migrations apply DB --remote --config .wrangler/production.json`, then run `npx wrangler deploy --config .wrangler/production.json`.
 
-For the first browser only, run `node scripts/invite-owner.mjs | pbcopy` on a trusted Mac signed into Wrangler. Paste into **One-time invitation code** on the deployed site and choose **Join household** within 15 minutes. Only the code digest is sent to D1. The command refuses to issue another code while an invitation is active or a browser is enrolled. Use **Household access** for subsequent browsers.
+### Admin sign-in
 
-**Before merging or deploying this update**, apply D1 migrations through `0005_pairing_quota.sql`. The migrations keep the original devices table and pairing inserts compatible with the previous Worker. Existing browsers renew on their first authenticated state refresh after deployment; their existing cookie deadlines still apply until then. Let outstanding invitations from the previous Worker expire (15 minutes) before relying on issuer revocation. New invitations are revoked with their issuer; already enrolled browsers remain independent.
+Before deployment, back up D1 and apply migrations through `0006_admin.sql`. Use a separate self-hosted Cloudflare Access application for each hostname, protecting only `your-host/api/email`. Configure one Allow policy with one explicit administrator email, no bypass or service tokens. Set the same address and the application's issuer and audience privately in D1, never in source or build inputs:
 
-**Operator recovery:** First try email sign-in or another full browser. If all full browsers are inaccessible and email is unavailable, the database operator must verify the household and back up D1 before continuing. In the private D1 console for that household, revoke all browser access by clearing `pairing` and then `devices` (delete rows, not tables). This signs out every browser and cancels outstanding invitations. Do not clear the household, events, photos, or browser storage. Confirm the devices list is empty, then run the first-browser procedure above. Re-enroll the other browsers and reconcile pending work from their previous enrollments.
+```sql
+INSERT INTO email_login (origin,issuer,audience) VALUES ('https://your-host','https://your-team.cloudflareaccess.com','your-application-AUD')
+  ON CONFLICT(origin) DO UPDATE SET issuer=excluded.issuer, audience=excluded.audience;
+INSERT INTO admin_identity (origin,email) VALUES ('https://your-host','admin@example.invalid')
+  ON CONFLICT(origin) DO UPDATE SET email=excluded.email;
+SELECT origin FROM email_login JOIN admin_identity USING(origin) WHERE origin='https://your-host';
+```
 
-Enrollment, offline actions and cached data are specific to each hostname. When adding a custom domain, keep the previous address working. Sync pending changes there, create an invitation and enter its code on the new site. The QR opens the hostname that issued it.
-
-### Optional passkey and email sign-in
-
-The existing `0003_sign_in.sql` configuration supports both methods. In Cloudflare Zero Trust, use a **Self-hosted** Access application protecting only `your-host/api/email`, not the whole site or `/api/*`. Enable [Passkeys](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/passkeys/) and **One-time PIN**, use a short Access session (15 minutes), and add a single **Allow** policy with **Include → Emails** listing individual full members. Do not allow a whole email domain, bypass rules or service tokens. Cloudflare handles both methods; Stockroom receives the same signed identity and creates a revocable browser enrollment.
-
-In the private D1 console, set `INSERT INTO email_login (origin,issuer,audience) VALUES ('https://your-host','https://your-team.cloudflareaccess.com','your-application-AUD');` using the exact origin and issuer without trailing slashes. The Worker verifies the signed identity, issuer, application audience and expiry. Access is the sole email allowlist. Do not reuse the application for any other purpose or put member addresses in source, build variables or previews.
-
-To change who can sign in, edit that application's **Policies → Allow → Include → Emails** and save. Adding a member needs no deploy. When removing someone, also revoke their Access session and use **Household access → Revoke** for their enrolled browsers. Active browsers renew their one-year cookie and server deadline on a successful state refresh at most once per day. Revocation takes effect on the next connection; it cannot erase existing offline copies.
+Use exact origins without trailing slashes. Stockroom checks the signed token, issuer, audience, expiry and email before granting admin access. No device is automatically promoted by migration. If the admin changes, update both the policy and private identity and revoke the old admin devices. If all devices are lost, use **Admin sign-in** again. Changing hosts requires separate setup. Active browsers renew their one-year enrollment at most once per day.
 
 ### Cloudflare Workers Builds
 
@@ -129,7 +117,7 @@ The production command requires a Workers Builds run on `main`, a compiled app a
 
 Use only for a trusted branch with a reviewed head. Anyone who can change the branch code can change how its copy is handled. Never expose the household database, its identifiers, or provisioning credentials to a preview. Do not reuse the hostname for another audience: browsers retain offline data.
 
-1. Outside Builds, create a new D1 database for this branch and apply the reviewed migrations to it. Configure a separate Access application at the exact preview hostname’s `/api/email` with passkeys, email PIN and only the approved individual emails. Add that origin and its own issuer and audience to the new database's `email_login` as above. Run `CREATE TABLE preview_site (origin TEXT PRIMARY KEY REFERENCES email_login(origin), ready INTEGER NOT NULL DEFAULT 0 CHECK(ready IN (0,1)));` and insert just the approved origin, leaving `ready` at zero.
+1. Outside Builds, create a new D1 database for this branch and apply the reviewed migrations to it. Configure a separate Access application at the exact preview hostname’s `/api/email` with only the admin email. Populate `email_login` and `admin_identity` as above. Run `CREATE TABLE preview_site (origin TEXT PRIMARY KEY REFERENCES email_login(origin), ready INTEGER NOT NULL DEFAULT 0 CHECK(ready IN (0,1)));` and insert just the approved origin, leaving `ready` at zero.
 2. On the separate preview Worker, scope a trigger to that single branch. Set `STOCKROOM_PREVIEW_BRANCH` to the exact branch and `STOCKROOM_PREVIEW_DB` to its new database UUID as a masked build variable. Use `npm run build:private-preview` and `npx wrangler preview --config .wrangler/private-preview.json --worker-name "$STOCKROOM_WORKER" --ignore-base-config`. Do not set these variables on the base configuration. The build binds only `PREVIEW_DB` and performs no data operations.
 3. Verify the deployed hostname, Access challenge, empty database and blocked login, invitation, pairing and data routes before copying anything. From a trusted operator environment, transfer only `household.data.items` and the JPEGs those items reference directly into the empty preview. Keep requests, purchases, extras, undo, event history and devices empty. Compare counts, items and photo bytes before setting `ready=1` for that origin. Do not log records, upload them as assets or run the transfer from branch code.
 4. Subsequent pushes reuse that database. Apply any later schema migrations separately to the preview database. Never refresh the snapshot automatically or write it back to the household. Retire the branch trigger, Access app, preview and database separately when no longer needed.
@@ -143,4 +131,4 @@ npm run test:browser
 npm run build:preview && STATIC_PREVIEW=1 npx playwright test preview.spec.ts
 ```
 
-The browser check builds the app and runs isolated Wrangler storage on port 8795. It exercises desktop and touch-sized WebKit views, display permissions, offline reloads, retries, conflicts, checkout, split allocation and cached photos. It does not replace testing camera capture, pinned-page sessions and sleep/wake on actual devices.
+The browser check builds the app and runs isolated Wrangler storage on port 8795. It exercises desktop and touch-sized WebKit views, device approval and admin permissions, offline reloads, retries, conflicts, checkout, split allocation and cached photos. It does not replace testing camera capture, pinned-page sessions and sleep/wake on actual devices.

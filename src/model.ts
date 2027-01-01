@@ -86,7 +86,7 @@ type Purchase = { id: string; item: string; amount: number; store: string; unitR
 type Lists = { items: Item[]; requests: Need[]; purchases: Purchase[]; extras: { id: string; name: string }[] }
 type Change = { list: keyof Lists; id: string; before?: Lists[keyof Lists][number]; after?: Lists[keyof Lists][number] }
 export type State = Lists & { undo: { event: string; device: string; changes: Change[] }[] }
-export type Device = { id: string; role: 'member' | 'display'; name: string }
+export type Device = { id: string; role: 'member'; name: string; admin?: boolean }
 export const empty = (): State => ({ items: [], requests: [], purchases: [], extras: [], undo: [] })
 export const requestFor = (s: State, i: Item) => s.requests.find(r => r.item === i.id)
 export function accuracy(i: Item): Precision {
@@ -134,9 +134,6 @@ function diff(before: Lists, after: Lists) {
   }
   return changes
 }
-export function allowed(role: Device['role'], a: Action) {
-  return role === 'member' || ['request', 'edit', 'clear', 'undo'].includes(a.type)
-}
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
 function boundHistory(s: State, action: Action) {
   // The D1 event row briefly contains both the action and the resulting snapshot.
@@ -164,7 +161,6 @@ function checkGroups(items: Item[], previous: Item[]) {
 }
 export function apply(base: State, cmd: Command, device: Device, now: number): State {
   const { action: a, id } = cmd
-  requireThat(allowed(device.role, a), 'This display can only manage requests.')
   const s = structuredClone(base)
   function active(key: string) {
     const i = find(s.items, key)
