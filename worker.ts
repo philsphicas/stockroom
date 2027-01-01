@@ -58,7 +58,7 @@ async function route(req: Request, env: Env) {
     const headers = new Headers({ 'Cache-Control': 'no-store' })
     headers.append('Set-Cookie', `__Host-stockroom_login=${marker}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=900`)
     // A Strict cookie is omitted on the cross-site return from Access.
-    if (device && token) headers.append('Set-Cookie', session(token, 'Lax'))
+    if (token) headers.append('Set-Cookie', session(token, 'Lax'))
     return Response.json({}, { headers })
   }
   if (req.method === 'GET' && path === 'email') {
@@ -74,6 +74,7 @@ async function route(req: Request, env: Env) {
       const grant = db.prepare('INSERT OR IGNORE INTO admin_devices SELECT id FROM active_devices WHERE id=?').bind(id)
       if (device) await grant.run()
       else await db.batch([
+        db.prepare('DELETE FROM pairing WHERE claim=?').bind(await digest(token ?? '')),
         db.prepare("INSERT INTO devices VALUES (?,?,'member',?,NULL)").bind(id, deviceName.parse(decodeURIComponent(name)), await digest(secret)),
         grant,
       ])
@@ -105,7 +106,7 @@ async function route(req: Request, env: Env) {
       db.prepare('DELETE FROM pairing WHERE expires<=? OR claim=?').bind(Date.now(), await digest(token ?? '')),
       db.prepare(`INSERT INTO pairing (approval,claim,name,expires,client_hash)
         SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM pairing)<32
-          AND (SELECT count(*) FROM pairing WHERE client_hash=?)<4`)
+          AND (SELECT count(*) FROM pairing WHERE client_hash=?)<16`)
         .bind(await digest(approval), await digest(claim), '', expires, client, client),
     ])
     if (!inserted.meta.changes) return problem('Too many pending setups. Retrying shortly.', 429)
@@ -127,7 +128,7 @@ async function route(req: Request, env: Env) {
       db.prepare('DELETE FROM pairing WHERE claim=?').bind(key),
     ])
     if (!insert.meta.changes) return pairUnavailable()
-    return json({ joined: true })
+    return json({ joined: true }, 200, { 'Set-Cookie': session(token) })
   }
   if (!device) {
     const bootstrap = local && !await db.prepare('SELECT id FROM active_devices LIMIT 1').first()

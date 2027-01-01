@@ -25,6 +25,8 @@ On the administrator’s phone, open Stockroom in the browser that opens camera 
 
 Open Stockroom on the device you want to connect. On iPhone, add it to the Home Screen first and launch it from there. Scan its QR with the administrator’s phone camera. If prompted, sign in as admin to return to the approval. Compare the six characters, enter a device name and tap **Approve**. Stockroom opens automatically on the new device. Codes refresh after ten minutes; rescan if the code changes.
 
+Up to 16 setups can be pending on one network and 32 across the household. A browser requesting a new code replaces its previous one. For deployment checks, use `GET /api/state` without cookies instead of opening the setup screen, which reserves a slot.
+
 All devices have the same inventory, request and shopping controls. Only admins can approve, rename or remove other devices. Use **Household access → Remove this device** to disconnect the current browser, including its other tabs. Sync pending changes first. This does not sign you out of Cloudflare.
 
 The loopback demo works in separate browser profiles on one computer. A real phone or kitchen screen needs a shared HTTPS origin. Do not expose the local server or enable `LOCAL_DEMO` on a public service.

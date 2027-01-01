@@ -80,9 +80,9 @@ INSERT INTO preview_site VALUES ('https://branch.example',1);`)
     }), { PREVIEW_DB: db })
   const login = async (cookie: string, assertion: string) => {
     const start = await request('email-start', cookie, { name: 'Phone' })
-    const marker = start.headers.get('set-cookie')!.split(';')[0]
-    const response = await request('email', `${marker}; ${cookie}`, undefined, assertion)
-    return response
+    const cookies = start.headers.getSetCookie()
+    if (cookie) assert.ok(cookies.some(c => c.startsWith(`${cookie};`) && c.includes('SameSite=Lax')))
+    return request('email', cookies.map(c => c.split(';')[0]).join('; '), undefined, assertion)
   }
   assert.equal((await login('', await sign({ email: 'other@example.invalid' }))).headers.get('location'), '/#email-failed')
   const admin = await login('', await sign({}))
@@ -92,11 +92,30 @@ INSERT INTO preview_site VALUES ('https://branch.example',1);`)
   const { approval } = await start.json<{ approval: string }>()
   const claim = start.headers.get('set-cookie')!.split(';')[0]
   assert.equal((await request('pair/approve', cookie, { approval, name: 'Kitchen' })).status, 200)
-  assert.equal((await request('pair/claim', claim, { approval })).status, 200)
+  assert.equal((await login(claim, await sign({ email: 'other@example.invalid' }))).headers.get('location'), '/#email-failed')
+  const joined = await request('pair/claim', claim, { approval })
+  assert.equal(joined.status, 200)
+  assert.match(joined.headers.get('set-cookie')!, /SameSite=Strict/)
   assert.equal((await request('devices', claim)).status, 403)
   const before = await (await request('state', claim)).json<{ device: { id: string } }>()
   assert.equal((await login(claim, await sign({}))).headers.get('location'), '/#signed-in')
   const devices = await (await request('devices', claim)).json<{id: string; name: string}[]>()
   assert.equal(devices.length, 2)
   assert.equal(devices.find(d => d.id === before.device.id)?.name, 'Kitchen')
+
+  await t.test('a shared network allows household setup and replaces a browser’s QR even at capacity', async () => {
+    const first = await request('pair/start', '', {})
+    const pending = first.headers.get('set-cookie')!.split(';')[0]
+    const old = await first.json<{ approval: string }>()
+    for (let i = 1; i < 16; i++) assert.equal((await request('pair/start', '', {})).status, 200)
+    assert.equal((await request('pair/start', '', {})).status, 429)
+    const replacement = await request('pair/start', pending, {})
+    assert.equal(replacement.status, 200)
+    assert.equal((await request('pair/claim', pending, old)).status, 410)
+    const current = replacement.headers.get('set-cookie')!.split(';')[0]
+    assert.equal((await request('pair/claim', current, await replacement.json<object>())).status, 200)
+    assert.equal((await request('pair/start', '', {})).status, 429)
+    assert.equal((await login(current, await sign({}))).headers.get('location'), '/#signed-in')
+    assert.equal((await request('pair/start', '', {})).status, 200)
+  })
 })
