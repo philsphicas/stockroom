@@ -5,8 +5,10 @@ import { accuracy, factor, type Action, type Item, type State } from './model'
 export type Send = (action: Action, photo?: Blob, id?: string) => Promise<void>
 export type Props = { s: State; send: Send }
 export const date = (time: number | null) => time ? new Date(time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : 'never'
-export const matches = (i: Item, query: string) =>
-  [i.name, i.aliases, i.upc, i.costco, i.spec, i.group, i.evidence?.shelf, ...i.options.map(o => o.store)].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+export function matches(i: Item, query: string) {
+  const text = [i.name, i.aliases, i.upc, i.costco, i.spec, i.group].join(' ').toLowerCase()
+  return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word))
+}
 export function quantity(name: string, n: number) {
   const plural = /[^aeiou]y$/i.test(name) ? name.slice(0, -1) + 'ies' : name + (/(s|x|z|ch|sh)$/i.test(name) ? 'es' : 's')
   return `${n} ${n === 1 ? name : plural}`
@@ -71,8 +73,8 @@ const illustrations = new Map(Object.entries({
   'Light bulbs': '💡', Salt: '🧂', 'Laundry baskets': '🧺', Cookies: '🍪', Candles: '🕯️',
   'Oat milk': '🥛', 'Cleaning gloves': '🧤', Noodles: '🍜', 'Adhesive bandages': '🩹', Potatoes: '🥔',
 }))
-export function Picture({ i }: { i: Item }) {
-  if (i.photo) return <img className="picture product" src={'/api/photos/' + i.photo} alt="" />
+export function Picture({ i, lazy }: { i: Item; lazy?: boolean }) {
+  if (i.photo) return <img className="picture product" loading={lazy ? 'lazy' : 'eager'} src={'/api/photos/' + i.photo} alt="" />
   const illustration = illustrations.get(i.name)
   if (illustration) return <span className="picture sample" aria-hidden="true"
     style={{ background: `hsl(${illustration.codePointAt(0)! * 47 % 360} 48% 89%)` }}>{illustration}</span>

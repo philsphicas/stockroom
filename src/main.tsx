@@ -182,7 +182,8 @@ function App() {
             <div className="bar">
             {i && <Picture i={i} />}
             <div className="grow"><h3>{i?.name ?? r.note}</h3>
-              {i && <>{i.packaging?.pick ? <p>{units(i, r.amount)} requested</p> : null}<small>{r.note}</small></>}
+              {i && !!i.packaging?.pick && <p>{units(i, r.amount)} requested</p>}
+              {i && r.note && <small>{r.note}</small>}
               {i && <small>{stock(i)}{i.check && ' · verify'}</small>}
             </div>
             <button className="plain" onClick={() => action({ type: 'edit', request: r.id, previous: r.version, amount: 0, note: r.note })}>Cancel</button>
@@ -228,11 +229,13 @@ function App() {
     </>
   }
   const i = modal?.i, r = modal?.r
-  const filters = ['All items', ...categories.filter(c => c !== 'Other' || !shelves || s.items.some(i => (i.category ?? 'Other') === c)),
+  const searching = !!query.trim()
+  const filters = ['All items', ...categories.filter(c => !searching && (c !== 'Other' || !shelves || s.items.some(i => (i.category ?? 'Other') === c))),
     ...(s.items.some(x => x.unfinished) ? ['Finish later'] : []), 'Requested', 'Check count', 'Out of stock']
-  const shown = items.filter(x => filter === 'All items' || filter === (x.category ?? 'Other') ||
-    (filter === 'Requested' && requestFor(s, x)) || (filter === 'Finish later' && x.unfinished) ||
-    (filter === 'Check count' && !exact(x)) || (filter === 'Out of stock' && x.stock === 0))
+  const activeFilter = filters.includes(filter) ? filter : 'All items'
+  const shown = items.filter(x => activeFilter === 'All items' || activeFilter === (x.category ?? 'Other') ||
+    (activeFilter === 'Requested' && requestFor(s, x)) || (activeFilter === 'Finish later' && x.unfinished) ||
+    (activeFilter === 'Check count' && !exact(x)) || (activeFilter === 'Out of stock' && x.stock === 0))
   const status = <div className="status">
     {preview ? <span>Preview · Sample data in this browser only</span> : <button className={!online || queue.length || cache === 'failed' ? 'warning' : ''} onClick={() => queue.length ? open({ kind: 'pending' }) : sync()}
       title={`Last sync ${date(snapshot.synced)} · ${queue.length ? 'View pending changes' : 'Refresh'}`}>
@@ -267,7 +270,7 @@ function App() {
     {query && <button className="plain" aria-label="Clear search" onMouseDown={e => e.preventDefault()}
       onClick={() => { search(''); bar.current?.focus({ preventScroll: true }) }}><X size={18} /></button>}
   </div>
-  const shopCount = s.items.filter(i => plan(s,i).packs > 0).length + s.extras.length
+  const shopCount = s.items.filter(i => plan(s, i).needsShopping).length + s.extras.length
   return <div>
     <header><div className="wrap bar">
       <div className="brand"><svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="round"><path d="M6 22V9h12v13m-6-13V5h8v4m4 12V8h9l3 13m-6-13V4m6 17 3-9h5l-2 10M3 21h42v7l-3 1-2 13H8L6 29l-3-1z" fill="#fff8db"/><path d="M3 28h42M15 33v4m9-4v4m9-4v4"/></svg>Stockroom</div>
@@ -293,7 +296,7 @@ function App() {
             {!preview && <button className="plain" aria-label="Household access" title="Household access" onClick={() => open({ kind: 'access' })}><Settings size={20} /></button>}
             </div>
           </div>
-          <div className="filters">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
+          <div className="filters">{filters.map(f => <button key={f} aria-pressed={activeFilter === f} onClick={() => setFilter(f)}>{f}</button>)}
             {!!archived.length && <button onClick={() => open({ kind: 'archived' })}>Archived ({archived.length})</button>}
           </div>
           {device.admin && !state.items.length && location.hostname === '127.0.0.1' && <section className="panel"><h2>Start your inventory</h2>
@@ -323,7 +326,7 @@ function App() {
                 {i.group && <span className="spec">{i.group}</span>}
                 <span className={`stock ${waiting(i) || i.precision === 'low' ? 'warn' : ''}`}>{stock(i)}{i.check && ' · verify'}{i.unfinished && ' · finish later'}</span>
                 <span className="cta">
-                  <Plus size={16} />
+                  {!r && <Plus size={16} />}
                   <span className="tile-label" data-reserve={`Requested: ${pickup(i, i.usual)}`}>
                     <span>{r ? `Requested: ${pickup(i, r.amount)}` : i.packaging?.pick ? `Request ${pickup(i, i.usual)}` : 'Request'}</span>
                   </span>
@@ -411,7 +414,7 @@ function Retrieval({ i, r, s, send, close }: { i: Item; r?: Need; s: State; send
     type: 'take', item: source.id, amount: Number(data.get('amount')), counted: source.counted, request: r?.id ?? null,
     unitRevision: source.unitRevision, substituteFor: source.id === i.id ? undefined : { item: i.id, group: i.group!, unitRevision: i.unitRevision },
   })}>
-    <p>Enter what you took. This deducts it from stock{r ? ' and reduces the open request by the same amount' : ''}.</p>
+    <p>Enter what you took.{r && ' This reduces the open request by the same amount.'} {source.stock === null ? 'The remaining count will be unknown.' : 'This deducts it from stock.'}</p>
     {(choices.length > 1 || source.id !== i.id) && <label>Product taken<select value={source.id}
       onChange={e => select(choices.find(x => x.id === e.target.value)!)}>
       {choices.map(x => <option key={x.id} value={x.id}>{x.name} · {stock(x)}</option>)}</select></label>}

@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { useEffect, useState } from 'react'
 import { apply, command, empty, type Action, type Command, type Device, type State } from './model'
-import { mergeCatalog } from './catalog'
+import { mergeCatalog, tracked } from './catalog'
 
 export const preview = import.meta.env.MODE === 'preview'
 export const privatePreview = import.meta.env.MODE === 'private-preview'
@@ -134,11 +134,10 @@ async function save(begin: Begin, result: Snapshot, row?: Entry & { key: number 
   if (row) await tx.objectStore('queue').delete(row.key)
   await tx.done
 }
-async function warm(state: State, online: boolean) {
+async function warm(urls: Set<string>, online: boolean) {
   if (!navigator.serviceWorker || !window.caches) return false
   await navigator.serviceWorker.ready
   const photos = await caches.open('photos')
-  const urls = new Set(state.items.filter(i => i.photo).map(i => '/api/photos/' + i.photo))
   for (const url of urls) {
     const cached = await photos.match(url)
     if (cached?.headers.get('X-Stockroom-Photo') === 'jpeg') continue
@@ -177,12 +176,13 @@ export function useSync() {
     setError(previous => previous === storageWarning ? '' : previous)
   }
   function checkCache(state: State, online: boolean) {
-    const key = JSON.stringify([online, ...state.items.flatMap(i => i.photo ? [i.photo] : [])])
+    const urls = new Set(state.items.flatMap(i => tracked(i) && i.photo ? ['/api/photos/' + i.photo] : []))
+    const key = JSON.stringify([online, ...urls])
     if (busy.warming === key) return
     if (busy.verified !== key) setCache(current => current === 'failed' ? current : 'warming')
     busy.warming = key
     const generation = ++busy.generation
-    void warm(state, online).catch(() => false).then(ok => {
+    void warm(urls, online).catch(() => false).then(ok => {
       if (busy.generation !== generation) return
       busy.warming = ''
       busy.verified = ok ? key : ''

@@ -93,7 +93,7 @@ export function accuracy(i: Item): Precision {
   return i.precision ?? (i.stock === null ? 'unknown' : i.stock === 0 ? 'out' : 'exact')
 }
 export const exact = (i: Item) => !i.check && (accuracy(i) === 'exact' || accuracy(i) === 'out')
-export const available = (i: Item) => !i.check && accuracy(i) !== 'unknown' && i.stock !== 0
+export const available = (i: Item) => !i.check && i.stock !== 0
 export function substitutes(s: State, i: Item) {
   return i.group ? s.items.filter(x => tracked(x) && x.group === i.group && baseUnit(x) === baseUnit(i)) : [i]
 }
@@ -102,13 +102,19 @@ export function plan(s: State, i: Item, store = '') {
   const members = substitutes(s, i)
   const requested = members.reduce((sum, x) => sum + (requestFor(s, x)?.amount ?? 0), 0)
   const pending = s.purchases.filter(p => members.some(x => x.id === p.item)).reduce((n, p) => n + p.amount, 0)
-  const multiple = members.filter(x => x.target !== null).length > 1
-  const reserve = members.every(exact) ? members.reduce((n, x) => n + x.stock!, 0) - requested + pending : null
+  const rules = members.filter(x => x.target !== null).length
+  const multiple = rules > 1
+  const minimum = members.every(x => exact(x) || (!x.check && accuracy(x) === 'at least'))
+    ? members.reduce((n, x) => n + x.stock!, 0) - requested + pending : null
+  const reserve = members.every(exact) ? minimum : null
+  const sufficient = minimum !== null && i.threshold !== null && minimum > i.threshold
   const packs = tracked(i) && !multiple && reserve !== null && i.threshold !== null && i.target !== null && reserve <= i.threshold
     ? Math.ceil((i.target - reserve) / pack.size) : 0
-  return { pack, pending, requested, reserve, packs, multiple,
+  // A single pooled rule already counts the shortage on the product to buy.
+  const requestedOut = rules !== 1 && i.stock === 0 && !!requestFor(s, i) && reserve !== null && reserve < 0
+  return { pack, pending, requested, reserve, minimum, packs, multiple, needsShopping: packs > 0 || requestedOut,
     group: multiple ? 'Check group rules' : accuracy(i) === 'low' ? 'Low' :
-      i.target === null ? 'No reorder rule' : reserve === null ? 'Check count' : reserve < 0 ? 'Needed' : packs ? 'Restock' : 'Have enough' }
+      i.target === null ? 'No reorder rule' : sufficient ? 'Have enough' : reserve === null ? 'Check count' : reserve < 0 ? 'Needed' : 'Restock' }
 }
 
 export class Conflict extends Error {}
@@ -344,7 +350,7 @@ export function apply(base: State, cmd: Command, device: Device, now: number): S
           fulfill(i, row.request, row.direct)
         }
         if (shelve) {
-          requireThat(!i.check && i.counted === row.counted, 'Verify the count before shelving.')
+          requireThat(!i.check && i.counted === row.counted, `Verify the count for ${i.name} before shelving.`)
           if (i.stock === null) i.precision = 'at least'
           else if (exact(i)) i.precision = 'exact'
           i.stock = (i.stock ?? 0) + shelve

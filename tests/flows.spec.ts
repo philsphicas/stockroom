@@ -414,21 +414,11 @@ async function checkImport(page: Page, phone: Page) {
   const expected = (await (await page.request.get('/api/state')).json()).device.id
   const uploaded = page.waitForRequest('**/api/photos?id=*')
   const submitted = page.waitForRequest('**/api/actions')
-  await page.evaluate(() => {
-    const match = Cache.prototype.match
-    Cache.prototype.match = async function (...args) {
-      await new Promise<void>(resolve => window.addEventListener('resume-cache', () => resolve(), { once: true }))
-      return match.apply(this, args)
-    }
-    window.addEventListener('resume-cache', () => { Cache.prototype.match = match }, { once: true })
-  })
   await button(page, 'Apply import').click()
   for (const request of await Promise.all([uploaded, submitted]))
     expect(await request.headerValue('X-Stockroom-Device')).toBe(expected)
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.locator('.sync-detail')).toContainText('Preparing offline access')
-  await expect(page.locator('.status .warning')).toHaveCount(0)
-  await page.evaluate(() => window.dispatchEvent(new Event('resume-cache')))
+  await settled(page)
   expect((await page.request.get('/api/state')).status()).toBe(426)
   const headers = { Origin: new URL(page.url()).origin, 'X-Stockroom-Snapshot': '2' }
   const data = (await submitted).postDataJSON()
@@ -440,17 +430,33 @@ async function checkImport(page: Page, phone: Page) {
   await expect(button(page, 'Apply import')).toBeDisabled()
   await button(page, 'Close').click()
   const tomato = page.getByRole('article', { name: 'Sample tomato' })
+  await expect(tomato.locator('img')).toHaveAttribute('loading', 'lazy')
+  await tomato.scrollIntoViewIfNeeded()
   await expect.poll(() => tomato.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
   await settled(page)
   await page.context().setOffline(true)
   await tomato.getByRole('button', { name: 'Track', exact: true }).click()
   await expect(page.locator('.sync-detail')).toContainText('1 pending')
   await page.reload()
-  await expect(page.locator('.tile').filter({ hasText: 'Sample tomato' })).toContainText('Count unknown')
+  const trackedTomato = page.locator('.tile').filter({ hasText: 'Sample tomato' })
+  await expect(trackedTomato).toContainText('Count unknown')
+  await expect.poll(() => trackedTomato.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
   await page.context().setOffline(false)
   await settled(page)
-  await phone.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await phone.evaluate(() => {
+    const match = Cache.prototype.match
+    Cache.prototype.match = async function (...args) {
+      await new Promise<void>(resolve => window.addEventListener('resume-cache', () => resolve(), { once: true }))
+      return match.apply(this, args)
+    }
+    window.addEventListener('resume-cache', () => { Cache.prototype.match = match }, { once: true })
+    window.dispatchEvent(new Event('pageshow'))
+  })
   await expect(phone.locator('.tile').filter({ hasText: 'Sample tomato' })).toContainText('Count unknown')
+  await expect(phone.locator('.sync-detail')).toContainText('Preparing offline access')
+  await expect(phone.locator('.status .warning')).toHaveCount(0)
+  await phone.evaluate(() => window.dispatchEvent(new Event('resume-cache')))
+  await settled(phone)
   await page.context().setOffline(true)
   await page.evaluate(() => {
     const clone = window.structuredClone

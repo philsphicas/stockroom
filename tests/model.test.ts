@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { accuracy, apply, command, empty, plan, type Action, type Device, type State } from '../src/model'
 import { tracked } from '../src/catalog'
+import { matches } from '../src/ui'
 
 const member: Device = { name: 'Member', id: crypto.randomUUID(), role: 'member' }
 const otherDevice: Device = { name: 'Display', id: crypto.randomUUID(), role: 'member' }
@@ -231,6 +232,36 @@ test('old take survives cancellation but never fulfills a replacement; stale cou
   assert.throws(() => run(counted, take), /newer count/)
   assert.throws(() => run(s, { ...take, amount: 5 }), /Verify/)
   assert.throws(() => run(s, request), /Already requested/)
+})
+test('search uses product words in any order but not stores or shelf notes', () => {
+  const { i } = setup()
+  const product = { ...i, name: 'Soup stock, vegetable', evidence: { shelf: 'Behind the vinegar' } }
+  assert.ok(matches(product, 'vegetable stock'))
+  assert.ok(!matches(product, 'vinegar'))
+  assert.ok(!matches(product, 'Club Market'))
+})
+test('a minimum can establish enough stock without predicting an exact reserve', () => {
+  const { s, i } = setup()
+  for (const amount of [5, 6]) {
+    const observed = run(s, { type: 'count', item: i.id, precision: 'at least', amount, previous: i.version })
+    const result = plan(observed, observed.items[0])
+    assert.equal(result.group, amount === 5 ? 'Check count' : 'Have enough')
+    assert.equal(result.reserve, null)
+    assert.equal(result.packs, 0)
+  }
+})
+test('a requested zero without a rule counts for shopping until purchased', () => {
+  const { s, i } = setup()
+  Object.assign(s.items[0], { stock: 0, threshold: null, target: null })
+  assert.ok(plan(s, s.items[0]).needsShopping)
+  assert.ok(!plan({ ...s, requests: [] }, s.items[0]).needsShopping)
+  const bought = run(s, { type: 'buy', lines: [{ item: i.id, size: 2, packs: 1, extra: null, store: 'Market' }] })
+  assert.ok(!plan(bought, bought.items[0]).needsShopping)
+  const alternate = s.items.find(x => x.name === 'Toilet paper')!
+  alternate.group = s.items[0].group = 'Paper'
+  alternate.stock = 0
+  assert.ok(plan(s, alternate).needsShopping)
+  assert.ok(!plan(s, s.items[0]).needsShopping)
 })
 test('unknown and unsure are not zero; confirmed zero retains demand', () => {
   const { s, i } = setup()

@@ -19,7 +19,11 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.open('photos').then(async cache => {
       const photo = await cache.match(event.request)
       if (photo?.headers.get('X-Stockroom-Photo') === 'jpeg') return photo
-      return fetch(event.request)
+      const response = await fetch(event.request)
+      if (event.request.destination === 'image' && response.ok && response.headers.get('X-Stockroom-Photo') === 'jpeg') {
+        await cache.put(event.request, response.clone()).catch(error => console.warn('Photo not saved offline', error))
+      }
+      return response
     }))
   }
 })

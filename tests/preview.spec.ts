@@ -47,7 +47,24 @@ test('rapid additions in one tab keep both products without duplicating either',
   await expect(page.getByText(/changed in another tab/)).toHaveCount(0)
 })
 
-test('a backlog above the allocation limit can be shelved in bounded batches', async ({ page }) => {
+test('an uncounted pickup and Undo stay visible on a short kitchen screen', async ({ page }) => {
+  await page.setViewportSize({ width: 448, height: 364 })
+  await page.goto('/')
+  await page.locator('.request').filter({ hasText: 'Dish soap' }).click()
+  await page.getByRole('button', { name: /^Requests/ }).click()
+  const row = page.getByRole('group', { name: 'Dish soap' })
+  await row.getByText('I took 1 bottle').click()
+  await expect(page.locator('.feedback')).toContainText('Count unknown. Request fulfilled.')
+  const undo = page.getByLabel('Undo last change')
+  await expect(undo).toBeInViewport()
+  const feedback = await page.locator('.feedback').boundingBox()
+  expect(feedback!.y).toBeGreaterThanOrEqual(0)
+  expect(feedback!.y + feedback!.height).toBeLessThanOrEqual(364)
+  await undo.click()
+  await expect(row).toContainText('Count unknown')
+})
+
+test('bounded put-away batches skip doubtful counts and name what remains', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('.tile').first()).toBeVisible()
   await page.evaluate(async () => {
@@ -63,6 +80,8 @@ test('a backlog above the allocation limit can be shelved in bounded batches', a
           snapshot.state.purchases = Array.from({ length: 201 }, () => ({
             id: crypto.randomUUID(), item: snapshot.state.items[0].id, amount: 1, store: 'Market',
           }))
+          snapshot.state.items[1].check = true
+          snapshot.state.purchases.unshift({ id: crypto.randomUUID(), item: snapshot.state.items[1].id, amount: 1, store: 'Market' })
           store.put(snapshot, 'current')
         }
         tx.oncomplete = () => { db.result.close(); resolve() }
@@ -72,9 +91,14 @@ test('a backlog above the allocation limit can be shelved in bounded batches', a
   })
   await page.reload()
   await page.getByText('Put away first 200').click()
-  await expect(page.getByText('Split / put away')).toHaveCount(1)
+  await expect(page.getByText('Split / put away')).toHaveCount(2)
   await page.getByText('Put all away').click()
   await expect(page.locator('.tile').first()).toContainText('205 rolls in stock')
+  await expect(page.getByText('Split / put away')).toHaveCount(1)
+  await expect(page.getByText(/Verify the count before putting away: Chickpeas/)).toBeVisible()
+  await expect(page.getByText('Put all away')).toBeDisabled()
+  await page.getByLabel('Shopping', { exact: true }).click()
+  expect((await page.getByLabel('Store', { exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44)
 })
 
 test('a product named after an inherited property uses the fallback image even on reload', async ({ page }) => {
@@ -156,8 +180,9 @@ test('catalog tracking keeps the card in place and mobile search retains focus a
   const drinks = page.getByRole('button', { name: 'Drinks', exact: true })
   await drinks.click()
   const search = page.getByRole('searchbox')
-  await search.fill('Herbal')
+  await search.fill('pears')
   await expect(page.locator('.catalog-card')).toHaveCount(1)
+  await expect(pears).toBeVisible()
   await page.getByLabel('Clear search').click()
   await expect(search).toBeFocused()
   await expect(search).toHaveValue('')
@@ -168,7 +193,7 @@ test('catalog tracking keeps the card in place and mobile search retains focus a
   await tea.getByText('Track', { exact: true }).click()
   await expect(tea.getByText('Tracked')).toBeVisible()
   await expect(search).toHaveValue('Herbal')
-  await expect(drinks).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'All items' })).toHaveAttribute('aria-pressed', 'true')
   await page.screenshot({ path: info.outputPath('phone.png') })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   await view('Stockroom')

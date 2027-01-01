@@ -44,11 +44,11 @@ Projected reserve is physical units minus requests plus unallocated purchases. A
 
 ## Stockroom and Catalog
 
-**Stockroom** shows tracked products, including empty shelves. **Catalog** lists all products alphabetically, including archived ones. Browse by category or search, then tap **Track** to add a product to Stockroom without leaving the list. Tracking does not record a count or assume you have the product.
+**Stockroom** shows tracked products, including empty shelves. **Catalog** lists all products alphabetically, including archived ones. Search looks across categories at product names, aliases, descriptions, groups and codes, not stores or shelf notes. Clear the search to return to your category. Tap **Track** to add a product to Stockroom without leaving the list. Tracking does not record a count or assume you have the product.
 
 Choose **Untrack** in Catalog to keep the product’s count and settings but stop suggestions. Resolve requests, remove the product from the cart and put away purchases first.
 
-**Count type** accepts exact counts, minimums, estimates, plenty, low, in stock, out or unknown. A pickup reduces a numeric estimate or minimum without making it exact. When the estimate or minimum is exhausted, or only a qualitative status was known, the remainder is unknown, not zero. Putting away a purchase with no numeric starting count establishes a minimum. **I'm not sure** flags an existing observation for verification rather than replacing it.
+**Count type** accepts exact counts, minimums, estimates, plenty, low, in stock, out or unknown. You can pick up an uncounted product without inventing a count. A pickup reduces a numeric estimate or minimum without making it exact. When the estimate or minimum is exhausted, or only a qualitative status was known, the remainder is unknown, not zero. Putting away a purchase with no numeric starting count establishes a minimum. A minimum above the reorder point after requests and purchases is enough to rule out a reorder. **I'm not sure** flags an existing observation for verification rather than replacing it. **Put all away** leaves flagged purchases on the list and names the products to verify.
 
 To make products interchangeable, give them the same **Interchangeable group** and smallest counting unit. Keep one reorder rule in the group. Shopping pools tracked stock, requests and unshelved purchases only for that group; multiple rules or an uncertain count prevent automatic suggestions. Each variant retains its own photo, packaging and stock. Choose **Use substitute** on a request and confirm which product you actually took.
 
@@ -66,7 +66,7 @@ Leave **Reorder at** and **Target** blank to disable automatic suggestions. Thos
 
 ## Offline use and recovery
 
-Wait for **Saved offline** and **0 pending** before disconnecting. The service worker caches the app and resized photos. IndexedDB stores the most recent household state, queued actions and pending JPEGs. The app retries on open, focus, reconnect and every 20 seconds while visible. Device enrollment and access management need a connection. A disconnected device cannot see other shoppers' changes or be remotely wiped. Use trusted browser profiles and avoid private browsing for persistent use.
+Wait for **Saved offline** and **0 pending** before disconnecting. Stockroom caches the app and tracked products’ photos. Catalog-only photos load as you browse and may be unavailable offline. IndexedDB stores the most recent household state, queued actions and pending JPEGs. The app retries on open, focus, reconnect and every 20 seconds while visible. Device enrollment and access management need a connection. A disconnected device cannot see other shoppers' changes or be remotely wiped. Use trusted browser profiles and avoid private browsing for persistent use.
 
 **Preparing offline access** is normal while photos are cached. If the cache fails, tap the warning to retry. If an older app asks for an update, close all Stockroom tabs and reopen online without clearing site data. The updated app reads the existing pending queue.
 

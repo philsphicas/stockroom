@@ -85,7 +85,7 @@ function Product({ i, send, edit }: { i: Item; send: Props['send']; edit: (i: It
     finally { setBusy(false) }
   }
   return <article className="catalog-card" aria-label={i.name}>
-    <Picture i={i} />
+    <Picture i={i} lazy />
     {!i.archived && <button className="plain edit" aria-label={`Edit ${i.name}`} onClick={() => edit(i)}><Pencil size={18} /></button>}
     <h3>{i.name}</h3>
     {i.spec && <small>{i.spec}</small>}
