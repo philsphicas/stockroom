@@ -146,9 +146,15 @@ async function route(req: Request, env: Env) {
     headers.append('Set-Cookie', '__Host-stockroom_login=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0')
     return Response.json({}, { headers })
   }
-  const outdated = (state: State) => req.headers.get('X-Stockroom-Snapshot') !== '2' &&
-    state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
-  const update = () => problem('Stockroom has changed. Close all Stockroom tabs and reopen online to sync pending work. Do not clear site data.', 426)
+  const version = req.headers.get('X-Stockroom-Snapshot')
+  const catalogId = req.headers.get('X-Stockroom-Catalog')
+  const outdated = (state: State) => {
+    if (version === '3') return false
+    if (state.catalogId) return true
+    return version !== '2' && state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
+  }
+  const catalogChanged = () => problem('The catalog was replaced. Refresh before making changes.', 412)
+  const update = () => problem('Stockroom has changed. Close all Stockroom tabs and reopen online to refresh. Do not clear site data.', 426)
   if (!post && path === 'state') {
     const snapshot = await read(db, device)
     if (outdated(snapshot.state)) return update()
@@ -172,9 +178,10 @@ async function route(req: Request, env: Env) {
     return json({ ...snapshot, device, cloudflare })
   }
   if (!post && /^photos\/[a-fA-F0-9-]{36}$/.test(path)) {
-    const legacy = await env.PHOTOS?.get(path)
-    const jpeg = !legacy && await db.prepare('SELECT jpeg FROM photos WHERE id=?').bind(path.slice(7)).first<number[]>('jpeg')
-    const body = legacy?.body ?? (jpeg && new Uint8Array(jpeg))
+    const jpeg = await db.prepare('SELECT jpeg FROM photos WHERE id=?').bind(path.slice(7)).first<number[]>('jpeg')
+    const legacy = !jpeg && env.PHOTOS && !await db.prepare("SELECT json_extract(data,'$.catalogId') AS catalog FROM household").first('catalog')
+      ? await env.PHOTOS.get(path) : null
+    const body = jpeg ? new Uint8Array(jpeg) : legacy?.body
     if (!body) return problem('Missing photo.', 404)
     return new Response(body, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Stockroom-Photo': 'jpeg' } })
   }
@@ -186,6 +193,7 @@ async function route(req: Request, env: Env) {
     for (let attempt = 0; attempt < 5; attempt++) {
       const snapshot = await read(db, device)
       if (outdated(snapshot.state)) return update()
+      if ((snapshot.state.catalogId ?? null) !== catalogId) return catalogChanged()
       const seen = await db.prepare('SELECT device,action FROM events WHERE id=?').bind(cmd.id)
         .first<{ device: string; action: string }>()
       if (seen) {
@@ -222,10 +230,12 @@ async function route(req: Request, env: Env) {
       return problem('Expected a compressed JPEG photo.')
     const id = z.string().uuid().parse(url.searchParams.get('id') ?? crypto.randomUUID())
     const [insert, active] = await db.batch([
-      db.prepare(`INSERT OR IGNORE INTO photos (id,jpeg) SELECT ?,? WHERE ${member}`).bind(id, bytes.buffer, device.id),
+      db.prepare(`INSERT OR IGNORE INTO photos (id,jpeg) SELECT ?,? WHERE ${member}
+        AND (SELECT json_extract(data,'$.catalogId') FROM household WHERE id=1) IS ?`).bind(id, bytes.buffer, device.id, catalogId),
       db.prepare(`SELECT 1 WHERE ${member}`).bind(device.id),
     ])
     if (!insert.meta.changes && !active.results.length) return problem('Enrollment expired. Sign in again.', 401)
+    if (!insert.meta.changes && ((await read(db, device)).state.catalogId ?? null) !== catalogId) return catalogChanged()
     return json({ id })
   }
   if (!device.admin) return problem('Admin sign-in required.', 403)

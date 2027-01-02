@@ -118,4 +118,27 @@ INSERT INTO preview_site VALUES ('https://branch.example',1);`)
     assert.equal((await login(current, await sign({}))).headers.get('location'), '/#signed-in')
     assert.equal((await request('pair/start', '', {})).status, 200)
   })
+  await t.test('a catalog replacement keeps admin access but rejects stale edits and photos', async () => {
+    const catalogId = crypto.randomUUID()
+    await db.prepare("UPDATE household SET revision=revision+1, data=json_set(data,'$.catalogId',?)").bind(catalogId).run()
+    const write = (path: string, body: string | Uint8Array<ArrayBuffer>, catalog?: string) =>
+      preview.fetch(new Request(`${origin}/api/${path}`, { method: 'POST', body, headers: {
+        Origin: origin, Cookie: cookie, 'X-Stockroom-Snapshot': '3', 'Content-Length': String(body.length),
+        ...(catalog ? { 'X-Stockroom-Catalog': catalog } : {}),
+      } }), { PREVIEW_DB: db })
+    const edit = JSON.stringify({ id: crypto.randomUUID(), action: { type: 'extra', name: 'Groceries' } })
+    const jpeg = new Uint8Array([255, 216, 255, 217])
+    assert.equal((await request('state', cookie)).status, 426)
+    const refreshed = await preview.fetch(new Request(`${origin}/api/state`, {
+      headers: { Cookie: cookie, 'X-Stockroom-Snapshot': '3' },
+    }), { PREVIEW_DB: db })
+    assert.equal((await refreshed.json<{ state: { catalogId: string } }>()).state.catalogId, catalogId)
+    assert.equal((await request('devices', cookie)).status, 200)
+    assert.equal((await write('actions', edit)).status, 412)
+    assert.equal((await write('actions', edit, crypto.randomUUID())).status, 412)
+    assert.equal((await write('photos', jpeg)).status, 412)
+    assert.equal(await db.prepare('SELECT count(*) n FROM photos').first('n'), 0)
+    assert.equal((await write('photos', jpeg, catalogId)).status, 200)
+    assert.equal((await write('actions', edit, catalogId)).status, 200)
+  })
 })

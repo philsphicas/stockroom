@@ -9,11 +9,12 @@ export const privatePreview = import.meta.env.MODE === 'private-preview'
 export class ApiError extends Error {
   constructor(message: string, public status: number, public bootstrap = false, public email = false) { super(message) }
 }
-export async function api<T>(path: string, data?: unknown, device?: string): Promise<T> {
+export async function api<T>(path: string, data?: unknown, device?: string, catalogId?: string): Promise<T> {
   try {
     const response = await fetch('/api/' + path, {
       method: data === undefined ? 'GET' : 'POST',
-      headers: { 'X-Stockroom-Snapshot': '2', ...(device ? { 'X-Stockroom-Device': device } : {}) },
+      headers: { 'X-Stockroom-Snapshot': '3', ...(device ? { 'X-Stockroom-Device': device } : {}),
+        ...(catalogId ? { 'X-Stockroom-Catalog': catalogId } : {}) },
       body: data instanceof Blob ? data : JSON.stringify(data),
       signal: AbortSignal.timeout(12000),
     })
@@ -33,7 +34,7 @@ export async function api<T>(path: string, data?: unknown, device?: string): Pro
   }
 }
 type Snapshot = { device: Device; state: State; revision: number; synced: number; lastCheckout?: string; cloudflare?: boolean }
-type Entry = { cmd: Command; device: string; time: number; error?: string; photo?: ArrayBuffer; unit?: string }
+type Entry = { cmd: Command; device: string; catalogId?: string; time: number; error?: string; photo?: ArrayBuffer; unit?: string }
 interface Store extends DBSchema {
   snapshot: { key: string; value: Snapshot }
   queue: { key: number; value: Entry }
@@ -115,7 +116,7 @@ function projection() {
         continue
       }
       prefix.push({ key: r.key, error: r.error })
-      if (r.device !== cached.device.id || r.error || state.undo.some(u => u.event === r.cmd.id)) continue
+      if (r.catalogId !== cached.state.catalogId || r.device !== cached.device.id || r.error || state.undo.some(u => u.event === r.cmd.id)) continue
       try { state = apply(state, r.cmd, cached.device, r.time) }
       catch (e) { prefix[n].conflict = r.error = String(e) }
     }
@@ -127,12 +128,26 @@ async function save(begin: Begin, result: Snapshot, row?: Entry & { key: number 
   const tx = await begin(['snapshot', 'queue'], 'readwrite')
   const snapshots = tx.objectStore('snapshot')
   const prior = await snapshots.get('current')
+  let discarded = false
   if (!prior || prior.revision <= result.revision || prior.device.id !== result.device.id) {
-    const lastCheckout = row?.cmd.action.type === 'buy' ? row.cmd.id : prior?.lastCheckout
+    const lastCheckout = row?.cmd.action.type === 'buy' ? row.cmd.id :
+      prior?.state.catalogId === result.state.catalogId ? prior?.lastCheckout : undefined
     await snapshots.put({ ...result, synced: Date.now(), lastCheckout }, 'current')
+    // A concurrent edit either precedes this transaction or sees the new catalog.
+    if (!row && result.state.catalogId) {
+      let cursor = await tx.objectStore('queue').openCursor()
+      while (cursor) {
+        if (cursor.value.catalogId !== result.state.catalogId) {
+          await cursor.delete()
+          discarded = true
+        }
+        cursor = await cursor.continue()
+      }
+    }
   }
   if (row) await tx.objectStore('queue').delete(row.key)
   await tx.done
+  return discarded
 }
 async function warm(urls: Set<string>, online: boolean) {
   if (!navigator.serviceWorker || !window.caches) return false
@@ -250,13 +265,15 @@ export function useSync() {
         setError('This device is still connected. Try removing it again.')
       }
       setJoin(undefined)
-      for (const row of (await localData(begin)).rows) {
+      const { rows, cached } = await localData(begin)
+      for (const row of rows) {
+        if (row.catalogId !== latest.state.catalogId) continue
         if (row.device !== latest.device.id || row.error) continue
         try {
           if (row.photo && row.cmd.action.type === 'save') {
-            await api('photos?id=' + row.cmd.action.item.photo, new Blob([row.photo], { type: 'image/jpeg' }), row.device)
+            await api('photos?id=' + row.cmd.action.item.photo, new Blob([row.photo], { type: 'image/jpeg' }), row.device, row.catalogId)
           }
-          latest = { ...await api<Snapshot>('actions', { ...row.cmd, observedAt: row.time }, row.device), cloudflare: latest.cloudflare }
+          latest = { ...await api<Snapshot>('actions', { ...row.cmd, observedAt: row.time }, row.device, row.catalogId), cloudflare: latest.cloudflare }
           await save(begin, latest, row)
         } catch (e) {
           if (e instanceof ApiError && e.status === 412) {
@@ -273,7 +290,13 @@ export function useSync() {
           }
         }
       }
-      await save(begin, latest)
+      if (await save(begin, latest)) setError('The catalog was replaced. Pending changes from the old catalog were discarded.')
+      if (cached && cached.state.catalogId !== latest.state.catalogId) {
+        invalidate()
+        setRecent(undefined)
+        sessionStorage.removeItem('gaps')
+        if (window.caches) await caches.delete('photos').catch(e => setError(String(e)))
+      }
       localStorage.removeItem('signed-out')
       await renderLocal()
       setOnline(true)
@@ -418,12 +441,13 @@ export function useSync() {
     }
     const unit = action.type === 'request' || action.type === 'count' || action.type === 'take'
       ? snapshot.state.items.find(i => i.id === action.item)?.unit : undefined
-    const entry = { cmd, device: snapshot.device.id, time, unit, photo: await photo?.arrayBuffer() }
+    const entry = { cmd, device: snapshot.device.id, catalogId: snapshot.state.catalogId, time, unit, photo: await photo?.arrayBuffer() }
     const tx = await begin(['snapshot', 'queue'], 'readwrite')
     const pending = tx.objectStore('queue')
     const [cached, rows, keys] = await Promise.all([tx.objectStore('snapshot').get('current'), pending.getAll(), pending.getAllKeys()])
     if (!cached || cached.device.id !== entry.device || localStorage.getItem('signed-out'))
       throw new Error('Enrollment changed. Refresh before making changes.')
+    if (cached.state.catalogId !== entry.catalogId) throw new Error('The catalog was replaced. Refresh before making changes.')
     const state = apply(replay(cached, rows.map((row, n) => ({ ...row, key: keys[n] }))), cmd, cached.device, time)
     const [key] = await Promise.all([pending.add(entry), tx.done])
     if (photo && cmd.action.type === 'save' && cmd.action.item.photo && window.caches) {

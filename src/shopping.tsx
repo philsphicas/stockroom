@@ -38,32 +38,33 @@ export function PutAway({ s, send, report }: Props & { report: (e: unknown) => v
 
 type Cart = { id: string; lines: Line[] }
 const gapKey = (i: Item) => i.unitRevision ? `${i.id}:${i.unitRevision}` : i.id
-function storedCart(): Cart | Line[] {
-  return JSON.parse(localStorage.getItem('cart') ?? '[]')
+const cartKey = (catalogId?: string) => catalogId ? `cart:${catalogId}` : 'cart'
+function storedCart(catalogId?: string): Cart | Line[] {
+  return JSON.parse(localStorage.getItem(cartKey(catalogId)) ?? '[]')
 }
-export function inLocalCart(item: string) {
-  const saved = storedCart()
+export function inLocalCart(item: string, catalogId?: string) {
+  const saved = storedCart(catalogId)
   return (Array.isArray(saved) ? saved : saved.lines).some(line => line.item === item)
 }
-export async function guardUntracking(ids: string[], commit: () => Promise<void>) {
+export async function guardUntracking(catalogId: string | undefined, ids: string[], commit: () => Promise<void>) {
   if (!ids.length) return commit()
   await navigator.locks.request('stockroom-cart', async () => {
-    if (ids.some(inLocalCart)) throw new Error('Remove the affected product from your cart first.')
+    if (ids.some(id => inLocalCart(id, catalogId))) throw new Error('Remove the affected product from your cart first.')
     await commit()
   })
 }
-function readCart(): Cart {
-  const saved = storedCart()
+function readCart(catalogId?: string): Cart {
+  const saved = storedCart(catalogId)
   if (!Array.isArray(saved)) return saved
   const cart = { id: crypto.randomUUID(), lines: saved }
-  localStorage.setItem('cart', JSON.stringify(cart))
+  localStorage.setItem(cartKey(catalogId), JSON.stringify(cart))
   return cart
 }
 export function Shopping({ s, send, query, cartSnapshot }: Props & {
   query: string; cartSnapshot: (id: string) => Promise<{ checkedOut: boolean; extras: Set<string> }>
 }) {
   const [store, setStore] = useState('')
-  const [revision, setCart] = useState(readCart)
+  const [revision, setCart] = useState(() => readCart(s.catalogId))
   const lastEdit = useRef<string | undefined>(undefined)
   const cart = revision.lines
   const [modal, setModal] = useState('')
@@ -88,13 +89,13 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
   }
   function storeCart(lines: Line[], editing = false) {
     const next = { id: crypto.randomUUID(), lines }
-    localStorage.setItem('cart', JSON.stringify(next))
+    localStorage.setItem(cartKey(s.catalogId), JSON.stringify(next))
     lastEdit.current = editing ? next.id : undefined
     setCart(next)
   }
   function update(line: Line, remove = false) {
     void navigator.locks.request('stockroom-cart', async () => {
-      const latest = readCart()
+      const latest = readCart(s.catalogId)
       if (await cartChanged(latest, true)) return
       const matches = (l: Line) => l.item === line.item && l.extra === line.extra
       if (remove) return storeCart(latest.lines.filter(l => !matches(l)), true)
@@ -109,7 +110,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
   useEffect(() => {
     if (!cart.length) return
     void navigator.locks.request('stockroom-cart', async () => {
-      const latest = readCart()
+      const latest = readCart(s.catalogId)
       if (latest.id === revision.id) await cartChanged(latest)
     }).catch(e => setMessage(String(e)))
   }, [s.extras, revision])
@@ -197,7 +198,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
         if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[gapKey(i)] = i.target
       }
       await navigator.locks.request('stockroom-cart', async () => {
-        if (await cartChanged(readCart())) return
+        if (await cartChanged(readCart(s.catalogId))) return
         await send({ type: 'buy', lines }, undefined, revision.id)
         storeCart([])
         saveGaps(next)

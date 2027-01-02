@@ -149,6 +149,7 @@ test('an unconfigured item never generates a reorder after counting zero', () =>
   const { base, i } = setup()
   const saved = run(base, { type: 'save', item: { ...i, threshold: null, target: null }, previous: i.version, initial: null })
   const counted = run(saved, { type: 'count', item: i.id, previous: saved.items[0].version, amount: 0 })
+  assert.ok(tracked(counted.items[0]))
   assert.equal(plan(counted, counted.items[0]).packs, 0)
   assert.throws(() => run(base, { type: 'save', item: { ...i, threshold: null }, previous: i.version, initial: null }), /both stocking/)
 })

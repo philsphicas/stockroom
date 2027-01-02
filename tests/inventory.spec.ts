@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
+import { empty } from '../src/model'
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -21,6 +22,42 @@ test.beforeEach(async ({ page }) => {
       return tx
     }
   })
+})
+
+test('reconnecting after a catalog reset discards the old queue and cart without signing out', async ({ page, context }) => {
+  const device = { id: crypto.randomUUID(), name: 'Test', role: 'member', admin: true }
+  const catalogId = crypto.randomUUID()
+  await page.addInitScript(({ device, state, catalogId }) => {
+    const original = window.fetch
+    window.fetch = async (url, init) => {
+      if (url === '/api/state') {
+        const reset = sessionStorage.getItem('reset')
+        return Response.json({ device, revision: reset ? 9 : 8, state: reset ? { ...state, catalogId } : state })
+      }
+      if (url === '/api/actions') {
+        sessionStorage.setItem('unexpected-write', 'yes')
+        return Response.json({ error: 'Unexpected write' }, { status: 409 })
+      }
+      return original(url, init)
+    }
+  }, { device, state: empty(), catalogId })
+  await page.goto('/')
+  await expect(page.locator('.sync-detail')).toContainText('Saved offline')
+  await context.setOffline(true)
+  await page.getByLabel('Shopping', { exact: true }).click()
+  await page.getByText('Add one-off').click()
+  await page.getByLabel('What to buy').fill('Old errand')
+  await page.getByText('Add to list').click()
+  await page.getByText('Add to cart').click()
+  await expect(page.getByText('Cart (1)')).toBeVisible()
+  await page.evaluate(() => sessionStorage.setItem('reset', 'yes'))
+  await context.setOffline(false)
+  await expect(page.getByText(/Pending changes from the old catalog/)).toBeVisible()
+  await expect(page.getByText('Cart (0)')).toBeVisible()
+  await expect(page.getByText('Old errand')).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.sync-detail')).toContainText('0 pending')
+  expect(await page.evaluate(() => sessionStorage.getItem('unexpected-write'))).toBeNull()
 })
 
 test('fresh signed-out browser can sign in after a closing connection on startup and 401 cleanup', async ({ page }) => {

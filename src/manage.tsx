@@ -105,7 +105,7 @@ export function ItemForm({ i, close, send, s, count, pending }: Props & { i?: It
   return <Dialog title={i ? 'Edit item' : 'New item'} close={close} submit={async data => {
     if (i && data.has('archive')) return send({ type: 'archive', item: i.id, previous: i.version, archived: true })
     if (changingUnit && pending) throw new Error('Sync or resolve pending changes before changing the counting unit.')
-    if (changingUnit && inLocalCart(i.id)) throw new Error('Remove this item from your cart before changing the counting unit.')
+    if (changingUnit && inLocalCart(i.id, s.catalogId)) throw new Error('Remove this item from your cart before changing the counting unit.')
     if (changingUnit && !data.has('keepUnits')) throw new Error('Confirm the quantities in the new unit.')
     const jpeg = picture && await photo(picture)
     const link = !url && !costco && lookup ? costcoLink(lookup.trim()) : { costco, url }

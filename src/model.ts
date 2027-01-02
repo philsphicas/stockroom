@@ -85,7 +85,7 @@ export type Need = { id: string; item: string | null; amount: number; note: stri
 type Purchase = { id: string; item: string; amount: number; store: string; unitRevision?: string }
 type Lists = { items: Item[]; requests: Need[]; purchases: Purchase[]; extras: { id: string; name: string }[] }
 type Change = { list: keyof Lists; id: string; before?: Lists[keyof Lists][number]; after?: Lists[keyof Lists][number] }
-export type State = Lists & { undo: { event: string; device: string; changes: Change[] }[] }
+export type State = Lists & { catalogId?: string; undo: { event: string; device: string; changes: Change[] }[] }
 export type Device = { id: string; role: 'member'; name: string; admin?: boolean }
 export const empty = (): State => ({ items: [], requests: [], purchases: [], extras: [], undo: [] })
 export const requestFor = (s: State, i: Item) => s.requests.find(r => r.item === i.id)

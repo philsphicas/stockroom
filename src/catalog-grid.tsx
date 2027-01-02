@@ -31,7 +31,7 @@ async function prepare(files: File[], state: State, revision: number) {
   const next = structuredClone(state)
   const summary = mergeCatalog(next, catalogRows.parse(rows), id, Date.now())
   const removed = state.items.filter((i, n) => tracked(i) && !tracked(next.items[n])).map(i => i.id)
-  if (removed.some(inLocalCart)) throw new Error('Finish the cart before importing.')
+  if (removed.some(id => inLocalCart(id, state.catalogId))) throw new Error('Finish the cart before importing.')
   return { summary, photos, removed, cmd: { id, action: { type: 'import', rows, revision } } }
 }
 
@@ -43,8 +43,8 @@ function Import({ s, device, revision, close, refresh, blocked }: {
   const stale = batch && batch.cmd.action.revision !== revision
   return <Dialog title="Import catalog" close={close} submit={async () => {
     if (!batch || stale || blocked || !(batch.summary.added + batch.summary.changed)) throw new Error('Sync and preview the file again.')
-    for (const [id, file] of batch.photos) await api(`photos?id=${id}`, new Blob([file], { type: 'image/jpeg' }), device)
-    await guardUntracking(batch.removed, async () => { await api('actions', batch.cmd, device) })
+    for (const [id, file] of batch.photos) await api(`photos?id=${id}`, new Blob([file], { type: 'image/jpeg' }), device, s.catalogId)
+    await guardUntracking(s.catalogId, batch.removed, async () => { await api('actions', batch.cmd, device, s.catalogId) })
     await refresh()
   }}>
     <p>Select the catalog JSON and any referenced JPEGs together. Previewing reads them locally. Import does not set stock and cannot be undone.</p>
@@ -69,7 +69,7 @@ function Import({ s, device, revision, close, refresh, blocked }: {
   </Dialog>
 }
 
-function Product({ i, send, edit }: { i: Item; send: Props['send']; edit: (i: Item) => void }) {
+function Product({ i, send, edit, catalogId }: { i: Item; send: Props['send']; edit: (i: Item) => void; catalogId?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const tracking = tracked(i)
@@ -79,7 +79,7 @@ function Product({ i, send, edit }: { i: Item; send: Props['send']; edit: (i: It
     setError('')
     try {
       if (i.archived) return await send({ type: 'archive', item: i.id, previous: i.version, archived: false })
-      await guardUntracking(tracking ? [i.id] : [], () =>
+      await guardUntracking(catalogId, tracking ? [i.id] : [], () =>
         send({ type: 'review', item: i.id, previous: i.version, decision: tracking ? 'catalog' : 'tracked' }))
     } catch (e) { setError(String(e)) }
     finally { setBusy(false) }
@@ -111,6 +111,6 @@ export function Catalog({ s, device, send, items, edit, revision, refresh, block
     </div>
     {importing && <Import s={s} device={device} revision={revision} close={() => setImporting(false)} refresh={refresh} blocked={blocked} />}
     <div className="catalog-grid">{[...items].sort((a, b) => a.name.localeCompare(b.name)).map(i =>
-      <Product key={i.id} i={i} send={send} edit={edit} />)}</div>
+      <Product key={i.id} i={i} send={send} edit={edit} catalogId={s.catalogId} />)}</div>
   </>
 }

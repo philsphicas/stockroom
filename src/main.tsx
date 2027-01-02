@@ -81,10 +81,18 @@ function receipt(s: State, cmd: Command) {
   return `${i.name}: took ${units(i, a.amount)}. ${stock(i)}.${result}`
 }
 function App() {
-  const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot, logout } = useSync()
-  const [small, setSmall] = useState(compact.matches)
+  const sync = useSync()
   const [emailFailed, setEmailFailed] = useState(location.hash === '#email-failed')
   const [approval, setApproval] = useState(readApproval)
+  return <Household key={sync.snapshot?.state.catalogId} session={sync} approval={approval} setApproval={setApproval}
+    emailFailed={emailFailed} setEmailFailed={setEmailFailed} />
+}
+function Household({ session, approval, setApproval, emailFailed, setEmailFailed }: {
+  session: ReturnType<typeof useSync>; approval: string; setApproval: (code: string) => void
+  emailFailed: boolean; setEmailFailed: (failed: boolean) => void
+}) {
+  const { snapshot, send, queue, recent, online, cache, join, email, sync, error, setError, discard, cartSnapshot, logout } = session
+  const [small, setSmall] = useState(compact.matches)
   function cancelApproval() {
     sessionStorage.removeItem('approval')
     setApproval('')
@@ -152,7 +160,7 @@ function App() {
     if (a.type !== 'undo') return send(a).catch(report)
     const changes = state.undo.find(u => u.event === a.event)?.changes ?? []
     const removed = changes.filter(c => c.list === 'items' && (!c.before || ('stock' in c.before && !tracked(c.before))))
-    return guardUntracking(removed.map(c => c.id), () => send(a)).catch(report)
+    return guardUntracking(state.catalogId, removed.map(c => c.id), () => send(a)).catch(report)
   }
   const undo = [...s.undo].reverse().find(u => u.device === device.id)
   const message = recent && undo?.event === recent.id && receipt(s, recent)
