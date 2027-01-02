@@ -6,6 +6,13 @@ import { mergeCatalog, tracked } from './catalog'
 export const preview = import.meta.env.MODE === 'preview'
 export const privatePreview = import.meta.env.MODE === 'private-preview'
 
+let editing = 0
+export async function localEdit(commit: () => Promise<unknown>) {
+  editing++
+  try { await commit() }
+  finally { editing-- }
+}
+
 export class ApiError extends Error {
   constructor(message: string, public status: number, public bootstrap = false, public email = false) { super(message) }
 }
@@ -19,6 +26,7 @@ export async function api<T>(path: string, data?: unknown, device?: string, cata
       signal: AbortSignal.timeout(12000),
     })
     if (!response.ok) {
+      if (response.status === 426) window.dispatchEvent(new Event('stockroom-update'))
       const body = await response.json<{ error?: string; bootstrap?: boolean; email?: boolean }>().catch(e => {
         if (e instanceof SyntaxError || (e instanceof DOMException && e.name === 'SyntaxError')) return null
         throw e
@@ -328,7 +336,8 @@ export function useSync() {
         if (e instanceof DOMException) {
           invalidate()
           setError(storageWarning)
-        } else if (!(e instanceof TypeError)) setError(String(e))
+        } else if (e instanceof ApiError && e.status === 426) setError(e.message)
+        else if (!(e instanceof TypeError)) setError(String(e))
       }
     }
   }
@@ -349,7 +358,41 @@ export function useSync() {
     }
   }
   useEffect(() => {
-    if (navigator.serviceWorker) navigator.serviceWorker.register('/sw.js').catch(e => setError(String(e)))
+    const workers = navigator.serviceWorker
+    const registration = workers?.register('/sw.js', { updateViaCache: 'none' })
+    registration?.catch(e => setError(String(e)))
+    let reloadTimer: number | undefined
+    let stopped = false
+    function reloadWhenReady() {
+      if (stopped) return
+      // Saved queue entries survive navigation, but a draft or pending IDB write does not.
+      if (busy.active || editing || document.querySelector('form, input:focus, select:focus')) {
+        reloadTimer = window.setTimeout(reloadWhenReady, 500)
+        return
+      }
+      location.reload()
+    }
+    async function checkShell() {
+      try {
+        // Read through the active controller. First installation and repeated 426s
+        // must not reload a page that's already running the available bundle.
+        const response = await fetch('/', { cache: 'no-store' })
+        if (!response.ok) throw new Error('Could not load the Stockroom update. Reload when online.')
+        const html = new DOMParser().parseFromString(await response.text(), 'text/html')
+        const entry = 'script[type="module"][src]'
+        const next = html.querySelector(entry)?.getAttribute('src')
+        if (next && next !== document.querySelector(entry)?.getAttribute('src') && reloadTimer === undefined)
+          reloadWhenReady()
+      } catch (e) { setError(String(e)) }
+    }
+    async function update() {
+      try { await (await registration)?.update() }
+      catch (e) { setError(String(e)) }
+      await checkShell()
+    }
+    workers?.addEventListener('controllerchange', checkShell)
+    if (workers?.controller) void checkShell()
+    window.addEventListener('stockroom-update', update)
     const signedOut = (event: StorageEvent) => {
       if (!preview && event.key === 'signed-out' && event.newValue?.startsWith('logout:')) returnToSignIn()
     }
@@ -361,6 +404,10 @@ export function useSync() {
     const timer = setInterval(refresh, 20000)
     refresh()
     return () => {
+      stopped = true
+      clearTimeout(reloadTimer)
+      workers?.removeEventListener('controllerchange', checkShell)
+      window.removeEventListener('stockroom-update', update)
       clearInterval(timer)
       window.removeEventListener('storage', signedOut)
       events.forEach(name => window.removeEventListener(name, refresh))
@@ -416,9 +463,9 @@ export function useSync() {
       returnToSignIn()
     }))
   }
-  async function send(action: Action, photo?: Blob, id: string = crypto.randomUUID()) {
-    if (preview) return enqueue(action, photo, id)
-    return navigator.locks.request('stockroom-edits', { mode: 'shared' }, () => enqueue(action, photo, id))
+  function send(action: Action, photo?: Blob, id: string = crypto.randomUUID()) {
+    return localEdit(() => preview ? enqueue(action, photo, id) :
+      navigator.locks.request('stockroom-edits', { mode: 'shared' }, () => enqueue(action, photo, id)))
   }
   async function enqueue(action: Action, photo: Blob | undefined, id: string) {
     if (!snapshot) return

@@ -154,7 +154,7 @@ async function route(req: Request, env: Env) {
     return version !== '2' && state.items.some(i => i.tracking || i.group || i.unitRevision || (i.precision && !['exact', 'out'].includes(i.precision)))
   }
   const catalogChanged = () => problem('The catalog was replaced. Refresh before making changes.', 412)
-  const update = () => problem('Stockroom has changed. Close all Stockroom tabs and reopen online to refresh. Do not clear site data.', 426)
+  const update = () => problem('Stockroom has an update. Finish any edits, then reload this page while online if it hasn’t refreshed automatically.', 426)
   if (!post && path === 'state') {
     const snapshot = await read(db, device)
     if (outdated(snapshot.state)) return update()

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { localEdit } from './sync'
 import { Check, Copy, ShoppingCart } from 'lucide-react'
 import { batchLimit, plan, requestFor, type Item, type Line, type State } from './model'
 import { date, Dialog, matches, NumberField, Picture, quantity, stock, units, value, type Props } from './ui'
@@ -46,9 +47,12 @@ export function inLocalCart(item: string, catalogId?: string) {
   const saved = storedCart(catalogId)
   return (Array.isArray(saved) ? saved : saved.lines).some(line => line.item === item)
 }
+function editCart(commit: () => Promise<void>) {
+  return localEdit(() => navigator.locks.request('stockroom-cart', commit))
+}
 export async function guardUntracking(catalogId: string | undefined, ids: string[], commit: () => Promise<void>) {
   if (!ids.length) return commit()
-  await navigator.locks.request('stockroom-cart', async () => {
+  await editCart(async () => {
     if (ids.some(id => inLocalCart(id, catalogId))) throw new Error('Remove the affected product from your cart first.')
     await commit()
   })
@@ -94,7 +98,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
     setCart(next)
   }
   function update(line: Line, remove = false) {
-    void navigator.locks.request('stockroom-cart', async () => {
+    void editCart(async () => {
       const latest = readCart(s.catalogId)
       if (await cartChanged(latest, true)) return
       const matches = (l: Line) => l.item === line.item && l.extra === line.extra
@@ -197,7 +201,7 @@ export function Shopping({ s, send, query, cartSnapshot }: Props & {
         const { reserve, packs } = plan(s, i)
         if (reserve !== null && packs && i.target !== null && reserve + l.size * l.packs < i.target) next[gapKey(i)] = i.target
       }
-      await navigator.locks.request('stockroom-cart', async () => {
+      await editCart(async () => {
         if (await cartChanged(readCart(s.catalogId))) return
         await send({ type: 'buy', lines }, undefined, revision.id)
         storeCart([])

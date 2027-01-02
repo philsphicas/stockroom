@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { unzipSync } from 'fflate'
 import { empty } from '../src/model'
 
@@ -22,6 +24,81 @@ test.beforeEach(async ({ page }) => {
       return tx
     }
   })
+})
+
+test('a 426 upgrades open tabs after edits are durable, without a reload loop', async ({ page, context }) => {
+  const device = { id: crypto.randomUUID(), name: 'Test', role: 'member' }
+  const snapshot = { device, state: empty(), revision: 1 }
+  snapshot.state.extras.push({ id: crypto.randomUUID(), name: 'Tea' })
+  const entry = (await readFile('dist/index.html', 'utf8')).match(/assets\/index-[\w-]+\.js/)![0]
+  let upgrade = false
+  let compatible = false
+  let writes = 0
+  const server = createServer(async (req, res) => {
+    const path = req.url === '/' ? 'index.html' : req.url!.slice(1)
+    res.setHeader('Cache-Control', 'no-store')
+    if (path === 'api/state' || path === 'api/actions') {
+      res.setHeader('Content-Type', 'application/json')
+      if (upgrade && !compatible) {
+        res.writeHead(426).end(JSON.stringify({ error: 'Update available' }))
+      } else {
+        if (path === 'api/actions') writes++
+        res.end(JSON.stringify(snapshot))
+      }
+      return
+    }
+    if (!/^(?:assets\/)?[\w.-]+$/.test(path)) return void res.writeHead(404).end()
+    try {
+      const file = await readFile('dist/' + (path === 'assets/next.js' ? entry : path))
+      const type = path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' :
+        path.endsWith('.html') ? 'text/html' : 'application/octet-stream'
+      res.setHeader('Content-Type', type)
+      // Simulate the new bundle hash in both the HTML and the real worker's precache.
+      res.end(upgrade && ['sw.js', 'index.html'].includes(path) ? file.toString().replace(entry, 'assets/next.js') : file)
+    } catch { res.writeHead(404).end() }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing test server')
+    await page.goto(`http://127.0.0.1:${address.port}`)
+    await expect(page.locator('.sync-detail')).toContainText('Saved offline')
+    const other = await context.newPage()
+    await other.goto(page.url())
+    await expect(other.locator('.sync-detail')).toContainText('Saved offline')
+    await page.getByLabel('Shopping', { exact: true }).click()
+    await page.getByText('Add one-off').click()
+    await page.getByLabel('What to buy').fill('Ginger')
+    await page.evaluate(() => new Promise<void>(resolve => {
+      void navigator.locks.request('stockroom-cart', () => new Promise<void>(release => {
+        window.addEventListener('release-cart', () => release(), { once: true })
+        resolve()
+      }))
+    }))
+    await other.getByLabel('Shopping', { exact: true }).click()
+    await other.getByText('Add to cart').click()
+    upgrade = true
+    await other.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect.poll(() => page.evaluate(async () => (await (await fetch('/')).text()).includes('assets/next.js'))).toBe(true)
+    await expect(other.locator('script[src="/assets/next.js"]')).toHaveCount(0)
+    await page.evaluate(() => window.dispatchEvent(new Event('release-cart')))
+    await expect(other.locator('script[src="/assets/next.js"]')).toHaveCount(1)
+    await expect(other.getByText('Cart (1)')).toBeVisible()
+    await expect(other.locator('[role="alert"]').first()).toContainText('Update available')
+    await expect(page.getByLabel('What to buy')).toHaveValue('Ginger')
+    await page.getByText('Add to list').click()
+    await expect(page.locator('script[src="/assets/next.js"]')).toHaveCount(1)
+    await expect(page.getByText('Ginger')).toBeVisible()
+    expect(writes).toBe(0)
+    compatible = true
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect.poll(() => writes).toBe(1)
+    await expect(page.locator('.sync-detail')).toContainText('0 pending')
+  } finally {
+    server.close()
+    server.closeAllConnections()
+  }
 })
 
 test('reconnecting after a catalog reset discards the old queue and cart without signing out', async ({ page, context }) => {

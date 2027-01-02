@@ -1,11 +1,15 @@
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(files)))
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName)
+    await cache.addAll(files.map(path => new Request(path, { cache: 'reload' })))
+    await self.skipWaiting()
+  })())
 })
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) {
-      if (key.startsWith('shell-') && key !== cacheName) await caches.delete(key)
-    }
+    // An editor still using the previous bundle can lazy-load its barcode scanner.
+    const previous = (await caches.keys()).filter(key => key.startsWith('shell-') && key !== cacheName)
+    for (const key of previous.slice(0, -1)) await caches.delete(key)
     await self.clients.claim()
   })())
 })
@@ -15,6 +19,8 @@ self.addEventListener('fetch', event => {
   if (files.includes(url.pathname)) {
     event.respondWith(caches.open(cacheName).then(async cache =>
       await cache.match(url.pathname) || fetch(event.request)))
+  } else if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request)))
   } else if (url.pathname.startsWith('/api/photos/')) {
     event.respondWith(caches.open('photos').then(async cache => {
       const photo = await cache.match(event.request)
